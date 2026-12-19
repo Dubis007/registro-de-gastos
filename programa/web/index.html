@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es-CO">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Registro de gastos</title>
+<link rel="icon" href="icono.svg" type="image/svg+xml">
+<script src="tema.js"></script>
+<link rel="stylesheet" href="estilos.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<a class="saltar" href="#contenido">Saltar al contenido</a>
+<div class="marco">
+  <nav class="lateral" aria-label="Secciones">
+    <a class="marca" href="#/inicio">
+      <img src="icono.svg" alt="" width="28" height="28">
+      <span>Registro de gastos</span>
+    </a>
+    <ul class="menu" id="menu"></ul>
+    <div class="lateral-pie">
+      <button type="button" class="boton sutil apariencia-boton" popovertarget="apariencia" id="apariencia-boton">
+        <span class="icono-hueco" data-icono="sol"></span>
+        <span>Apariencia</span>
+      </button>
+      <p class="hoy" id="hoy-texto"></p>
+    </div>
+  </nav>
+  <main id="contenido" tabindex="-1">
+    <p class="cargando">Cargando sus datos…</p>
+  </main>
+</div>
+
+<dialog id="apariencia" popover class="apariencia" aria-labelledby="apariencia-titulo">
+  <h2 id="apariencia-titulo">Apariencia</h2>
+  <div class="deslizador">
+    <div class="deslizador-cabeza">
+      <label for="claridad">Claridad</label>
+      <output for="claridad" id="claridad-valor"></output>
+    </div>
+    <input type="range" id="claridad" min="0" max="100" step="1">
+    <p class="ayuda">Más a la izquierda, fondo más suave; a la derecha, más claro.</p>
+  </div>
+  <div class="deslizador">
+    <div class="deslizador-cabeza">
+      <label for="intensidad">Intensidad</label>
+      <output for="intensidad" id="intensidad-valor"></output>
+    </div>
+    <input type="range" id="intensidad" min="0" max="100" step="1">
+    <p class="ayuda">Qué tan marcados se ven la letra y los colores.</p>
+  </div>
+  <div class="apariencia-pie">
+    <button type="button" class="boton sutil" id="apariencia-restablecer">Restablecer</button>
+    <button type="button" class="boton" popovertarget="apariencia" popovertargetaction="hide">Cerrar</button>
+  </div>
+</dialog>
+
+<div id="avisos" class="avisos" role="region" aria-label="Avisos" popover="manual"></div>
+<p class="solo-lectores">Anuncios del programa</p>
+<div id="anuncio" class="solo-lectores" aria-live="polite"></div>
+</body>
+</html>

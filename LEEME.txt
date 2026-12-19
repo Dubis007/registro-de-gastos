@@ -1,0 +1,58 @@
+﻿REGISTRO DE GASTOS
+==================
+
+Aplicación local y privada para llevar gastos, ingresos, transferencias,
+préstamos y tarjetas de crédito en su computador. Para la guía completa
+(Windows, macOS y Linux), consulte README.md.
+
+Cómo abrirlo
+------------
+- Windows (rápido): doble clic en programa\iniciar.bat.
+- Windows (acceso directo sin ventana negra): ejecute una vez
+  programa\crear_acceso_directo.bat y luego use «Abrir registro de gastos».
+- macOS / Linux: desde la carpeta principal ejecute:
+  python3 programa/servidor.py
+
+No necesita internet: todo queda en su computador.
+Si ya estaba abierto, volver a abrirlo solo muestra la ventana otra vez.
+
+Cómo cerrarlo
+-------------
+Cerrar la ventana no apaga el programa: queda esperando en segundo plano.
+Para apagarlo del todo: Ajustes > Cerrar el programa (o Ctrl+C en la terminal).
+
+Rutina sugerida
+---------------
+1. Registrar (tecla R): anote cada gasto, ingreso, transferencia o movimiento
+   con una persona. Escriba el monto, «¿Qué fue?» y pulse Enter para guardar.
+2. Cierre del día (tecla C): escriba cuánto hay de verdad en cada cuenta y en
+   efectivo. El programa le dice si cuadra; si no, puede registrar la diferencia
+   en «Otros» marcada para revisar.
+3. Inicio (tecla I): lo gastado en el mes, sus metas, quién le debe y lo que
+   debe en la tarjeta.
+
+Otras teclas: M Movimientos, P Personas, T Tarjeta, A Ajustes.
+Se pueden apagar en Ajustes.
+Brillo y contraste: botón «Apariencia», abajo a la izquierda.
+
+Dónde quedan sus datos
+----------------------
+datos\gastos.db    Toda su información. No la borre ni la mueva.
+respaldos\         Una copia automática cada día (últimas 30) y las manuales.
+exportes\          Los archivos de Excel (.xlsx) que exporte.
+programa\          El código del programa.
+
+Copias y Excel
+--------------
+En Ajustes > Copias de seguridad y Excel: «Hacer una copia ahora» y
+«Exportar todo a Excel».
+Para volver a una copia: cierre el programa (Ajustes > Cerrar el programa),
+guarde aparte el archivo datos\gastos.db actual, copie la copia elegida en la
+carpeta datos con el nombre gastos.db y vuelva a abrir el programa.
+
+Si no abre
+----------
+- Verifique tener Python 3 instalado (https://www.python.org/downloads/).
+  En Windows, marque «Add python.exe to PATH» al instalar.
+- Abra programa\iniciar.bat para ver el error en la ventana de consola.
+- Los errores también quedan en datos\registro.log.

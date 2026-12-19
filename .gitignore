@@ -1,0 +1,25 @@
+# Datos locales del usuario (base de datos, logs y estado del servidor)
+datos/
+respaldos/
+exportes/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Accesos directos locales de Windows (contienen rutas del equipo)
+*.lnk
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Sistema operativo / editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
