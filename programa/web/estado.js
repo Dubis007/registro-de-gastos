@@ -1,5 +1,6 @@
-// Datos en memoria y conversación con el servidor local.
+// Datos en memoria y conversación con el servidor local o con IndexedDB (modo PWA).
 import { indexar } from './logica.js';
+import { obtenerAlmacen, ErrorLocal, APP } from './almacen.js';
 
 export class ErrorApi extends Error {
   constructor(mensaje, campo = null, estado = 0) {
@@ -11,6 +12,9 @@ export class ErrorApi extends Error {
 
 export const estado = { datos: null, idx: null };
 const oyentes = new Set();
+let modo = null; // 'servidor' | 'local'
+
+export const esModoServidor = () => modo === 'servidor';
 
 export function alCambiar(fn) {
   oyentes.add(fn);
@@ -36,7 +40,42 @@ function fijar(datos) {
   }
 }
 
+async function detectarModo() {
+  if (modo) return modo;
+  const esLocalhost = location.protocol === 'http:'
+    && (location.hostname === '127.0.0.1' || location.hostname === 'localhost');
+  if (!esLocalhost) {
+    modo = 'local';
+    return modo;
+  }
+  try {
+    const r = await fetch('/api/ping', { cache: 'no-store' });
+    if (r.ok) {
+      const json = await r.json().catch(() => null);
+      if (json?.app === APP) {
+        modo = 'servidor';
+        return modo;
+      }
+    }
+  } catch {
+    /* sin servidor Python: usar IndexedDB */
+  }
+  modo = 'local';
+  return modo;
+}
+
 async function pedir(metodo, ruta, cuerpo) {
+  await detectarModo();
+  if (modo === 'local') {
+    try {
+      const almacen = await obtenerAlmacen();
+      return await almacen.atender(metodo, ruta, cuerpo);
+    } catch (e) {
+      if (e instanceof ErrorLocal) throw new ErrorApi(e.message, e.campo, e.estado);
+      throw new ErrorApi(e?.message ?? 'No se pudo guardar en este dispositivo.');
+    }
+  }
+
   let r;
   try {
     r = await fetch(`/api/${ruta}`, {
@@ -47,7 +86,7 @@ async function pedir(metodo, ruta, cuerpo) {
     });
   } catch {
     dispatchEvent(new CustomEvent('sin-conexion'));
-    throw new ErrorApi('No hay conexión con el programa. Ábralo otra vez con el acceso directo "Abrir registro de gastos".');
+    throw new ErrorApi('No hay conexión con el programa. Ábralo otra vez para continuar.');
   }
   let json = null;
   try {
@@ -70,11 +109,39 @@ export function enviar(metodo, ruta, cuerpo) {
   return pedir(metodo, ruta, cuerpo);
 }
 
-// Cambia algo en el servidor; la respuesta trae todos los datos ya actualizados.
+// Cambia algo en el servidor o en la base local; la respuesta trae todos los datos ya actualizados.
 export async function api(metodo, ruta, cuerpo) {
   const json = await pedir(metodo, ruta, cuerpo);
   if (json?.datos) fijar(json.datos);
   return json;
+}
+
+export function marcaTiempoArchivo(d = new Date()) {
+  const dos = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}_${dos(d.getHours())}${dos(d.getMinutes())}${dos(d.getSeconds())}`;
+}
+
+export function descargarArchivo(blob, nombre) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombre;
+  a.style.display = 'none';
+  document.body.append(a);
+  a.click();
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 1500);
+}
+
+export function construirRespaldo(datos = estado.datos) {
+  return {
+    formato: APP,
+    version: 1,
+    exportado: new Date().toISOString(),
+    datos,
+  };
 }
 
 // Nombres para mostrar.

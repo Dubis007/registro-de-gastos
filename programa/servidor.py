@@ -50,6 +50,8 @@ ESTATICOS = {
     '.ico': 'image/x-icon',
     '.png': 'image/png',
     '.woff2': 'font/woff2',
+    '.webmanifest': 'application/manifest+json; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
 }
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -270,7 +272,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._json(200, base.datos())
             return self._error(404, 'No encontrado.')
 
-        cuerpo = self._cuerpo(LIMITE_EXPORTAR if partes == ['exportar'] else LIMITE)
+        cuerpo = self._cuerpo(LIMITE_EXPORTAR if partes in (['exportar'], ['importar']) else LIMITE)
         n = len(partes)
         recurso = partes[0] if partes else ''
         respuesta = {'ok': True}
@@ -319,6 +321,11 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._error(405, 'Método no permitido.')
         elif recurso == 'config' and n == 1 and metodo == 'PUT':
             base.guardar_config(cuerpo)
+        elif recurso == 'importar' and n == 1 and metodo == 'POST':
+            nombre = f'gastos_antes_importar_{dt.datetime.now():%Y-%m-%d_%H%M%S}.db'
+            app.base.respaldar(app.respaldos, nombre)
+            base.importar(cuerpo)
+            respuesta['respaldo_previo'] = nombre
         elif recurso == 'lote' and n == 1 and metodo == 'POST':
             if not isinstance(cuerpo, dict):
                 raise bd.ErrorDatos('La lista de operaciones no es válida.')

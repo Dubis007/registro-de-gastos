@@ -53,6 +53,7 @@ html {
 body {
   margin: 0;
   accent-color: var(--acento);
+  -webkit-tap-highlight-color: transparent;
 }
 
 h1, h2, h3 { line-height: 1.25; margin: 0; font-weight: 600; }
@@ -721,7 +722,7 @@ kbd {
 
 dialog.dialogo {
   width: min(46rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
   padding: 0;
   border: 1px solid var(--linea);
   border-radius: var(--radio-grande);
@@ -909,10 +910,16 @@ input[type="range"]:focus-visible { outline: 2.5px solid var(--foco); outline-of
   .marco { grid-template-columns: minmax(0, 1fr); }
   .lateral { position: static; height: auto; }
   .menu { grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
-  main { padding: 1.25rem 1rem 4rem; }
+  main { padding: 1.25rem 1rem calc(4rem + env(safe-area-inset-bottom)); }
   .segmentos .chips-lista { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .filtros .buscar { grid-column: auto; }
   .parte-fila { grid-template-columns: minmax(0, 1fr) 8rem auto; }
+  .apariencia { inset: auto 1rem 1rem 1rem; width: auto; }
+  .avisos { inset: auto 1rem calc(1rem + env(safe-area-inset-bottom)) auto; }
+  .form-linea > .campo ~ .boton { margin-top: 0; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .menu .atajo, .ayuda-teclado { display: none; }
 }
 
 /* ------------------------------------------------------- alto contraste */

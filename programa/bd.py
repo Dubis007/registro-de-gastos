@@ -674,26 +674,152 @@ class Base:
 
     # --------------------------------------------------------------- ajustes
 
-    def guardar_config(self, d):
+    def _guardar_config_en(self, c, d):
         _objeto(d)
+        for clave, valor in d.items():
+            if clave not in CLAVES_CONFIG:
+                raise ErrorDatos(f'Ajuste desconocido: {clave}.', clave)
+            if clave in ('tope_gasto', 'meta_ahorro'):
+                v = _entero(valor, clave, 0, MAX_MONTO, nulo=True)
+                texto = '' if v is None else str(v)
+            else:
+                if valor is None:
+                    c.execute('DELETE FROM config WHERE clave = ?', (clave,))
+                    continue
+                _objeto(valor)
+                ap = {}
+                for k in ('claridad', 'intensidad'):
+                    x = valor.get(k)
+                    if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1:
+                        raise ErrorDatos('El ajuste de apariencia no es válido.', clave)
+                    ap[k] = round(float(x), 3)
+                texto = json.dumps(ap)
+            c.execute('INSERT INTO config (clave, valor) VALUES (?, ?)'
+                      ' ON CONFLICT (clave) DO UPDATE SET valor = excluded.valor', (clave, texto))
+
+    def guardar_config(self, d):
         with self.transaccion() as c:
-            for clave, valor in d.items():
-                if clave not in CLAVES_CONFIG:
-                    raise ErrorDatos(f'Ajuste desconocido: {clave}.', clave)
-                if clave in ('tope_gasto', 'meta_ahorro'):
-                    v = _entero(valor, clave, 0, MAX_MONTO, nulo=True)
-                    texto = '' if v is None else str(v)
-                else:
-                    _objeto(valor)
-                    ap = {}
-                    for k in ('claridad', 'intensidad'):
-                        x = valor.get(k)
-                        if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1:
-                            raise ErrorDatos('El ajuste de apariencia no es válido.', clave)
-                        ap[k] = round(float(x), 3)
-                    texto = json.dumps(ap)
-                c.execute('INSERT INTO config (clave, valor) VALUES (?, ?)'
-                          ' ON CONFLICT (clave) DO UPDATE SET valor = excluded.valor', (clave, texto))
+            self._guardar_config_en(c, d)
+
+    # ----------------------------------------------------- importar respaldo
+
+    @staticmethod
+    def _lista(d, clave):
+        v = d.get(clave)
+        if not isinstance(v, list):
+            raise ErrorDatos(f'La copia de seguridad no contiene una lista válida en "{clave}".', clave)
+        return v
+
+    def importar(self, carga):
+        """Reemplaza toda la base con una copia JSON exportada desde PC o móvil."""
+        _objeto(carga)
+        if carga.get('formato') != 'registroDEgastos' or carga.get('version') != 1:
+            raise ErrorDatos('El archivo no es una copia de seguridad válida de Registro de gastos.')
+        datos = _objeto(carga.get('datos'))
+        cuentas = self._lista(datos, 'cuentas')
+        categorias = self._lista(datos, 'categorias')
+        subcategorias = self._lista(datos, 'subcategorias')
+        personas = self._lista(datos, 'personas')
+        fijos = self._lista(datos, 'fijos')
+        movimientos = self._lista(datos, 'movimientos')
+        cierres = self._lista(datos, 'cierres')
+        extractos = self._lista(datos, 'extractos')
+        config = datos.get('config') or {}
+        _objeto(config)
+
+        with self.transaccion() as c:
+            for tabla in ('partes', 'movimientos', 'cierres', 'extractos', 'fijos',
+                          'subcategorias', 'personas', 'categorias', 'cuentas', 'config'):
+                c.execute(f'DELETE FROM {tabla}')
+
+            try:
+                for x in cuentas:
+                    _objeto(x)
+                    cid = _entero(x.get('id'), 'cuentas.id', 1)
+                    v = self._val_cuentas(c, x, None)
+                    c.execute(
+                        'INSERT INTO cuentas (id, nombre, tipo, inicio, saldo_inicial, cupo, dia_corte, dia_pago, nota, orden, archivada)'
+                        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        (cid, v['nombre'], v['tipo'], v['inicio'], v['saldo_inicial'], v['cupo'],
+                         v['dia_corte'], v['dia_pago'], v['nota'], v['orden'], v['archivada']))
+
+                for x in categorias:
+                    _objeto(x)
+                    cat_id = _entero(x.get('id'), 'categorias.id', 1)
+                    v = self._val_categorias(c, x, None)
+                    clave = x.get('clave')
+                    if clave is not None and clave not in ('bancos', 'regalos', 'otros'):
+                        raise ErrorDatos('Una categoría de la copia tiene una clave no válida.', 'categorias')
+                    c.execute(
+                        'INSERT INTO categorias (id, nombre, tipo, clave, orden, archivada)'
+                        ' VALUES (?, ?, ?, ?, ?, ?)',
+                        (cat_id, v['nombre'], v['tipo'], clave, v['orden'], v['archivada']))
+
+                for x in subcategorias:
+                    _objeto(x)
+                    sid = _entero(x.get('id'), 'subcategorias.id', 1)
+                    v = self._val_subcategorias(c, x, None)
+                    c.execute('INSERT INTO subcategorias (id, categoria_id, nombre, orden) VALUES (?, ?, ?, ?)',
+                              (sid, v['categoria_id'], v['nombre'], v['orden']))
+
+                for x in personas:
+                    _objeto(x)
+                    pid = _entero(x.get('id'), 'personas.id', 1)
+                    v = self._val_personas(c, x, None)
+                    c.execute('INSERT INTO personas (id, nombre, nota, archivada) VALUES (?, ?, ?, ?)',
+                              (pid, v['nombre'], v['nota'], v['archivada']))
+
+                for x in fijos:
+                    _objeto(x)
+                    fid = _entero(x.get('id'), 'fijos.id', 1)
+                    v = self._val_fijos(c, x, None)
+                    c.execute(
+                        'INSERT INTO fijos (id, nombre, tipo, monto, cuenta_id, categoria_id, subcategoria_id, detalle, dia_mes, orden)'
+                        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        (fid, v['nombre'], v['tipo'], v['monto'], v['cuenta_id'], v['categoria_id'],
+                         v['subcategoria_id'], v['detalle'], v['dia_mes'], v['orden']))
+
+                for x in movimientos:
+                    _objeto(x)
+                    mid = _entero(x.get('id'), 'movimientos.id', 1)
+                    m, partes = self._normalizar_movimiento(c, x)
+                    creado = x.get('creado')
+                    if not isinstance(creado, str) or not creado.strip():
+                        creado = dt.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+                    editado = x.get('editado') if isinstance(x.get('editado'), str) and x.get('editado').strip() else None
+                    cols = ', '.join(self._COLS_MOV)
+                    marcas = ', '.join('?' for _ in self._COLS_MOV)
+                    c.execute(
+                        f'INSERT INTO movimientos (id, {cols}, creado, editado) VALUES (?, {marcas}, ?, ?)',
+                        [mid] + [m[k] for k in self._COLS_MOV] + [creado, editado])
+                    c.executemany(
+                        'INSERT INTO partes (movimiento_id, persona_id, monto) VALUES (?, ?, ?)',
+                        [(mid, pid, monto) for pid, monto in partes])
+
+                for x in cierres:
+                    _objeto(x)
+                    cid = _entero(x.get('id'), 'cierres.id', 1)
+                    fecha = _fecha(x.get('fecha'))
+                    cuenta = self._cuenta(c, x.get('cuenta_id'), 'cuenta_id')
+                    saldo = _entero(x.get('saldo_real'), 'saldo_real', -MAX_MONTO, MAX_MONTO)
+                    nota = _texto(x.get('nota'), 'nota', 300)
+                    c.execute('INSERT INTO cierres (id, fecha, cuenta_id, saldo_real, nota) VALUES (?, ?, ?, ?, ?)',
+                              (cid, fecha, cuenta['id'], saldo, nota))
+
+                for x in extractos:
+                    _objeto(x)
+                    eid = _entero(x.get('id'), 'extractos.id', 1)
+                    cuenta = self._cuenta(c, x.get('cuenta_id'), 'cuenta_id')
+                    if cuenta['tipo'] != 'credito':
+                        raise ErrorDatos('Los extractos solo aplican a tarjetas de crédito.', 'extractos')
+                    corte = _fecha(x.get('corte'), 'corte')
+                    valor = _entero(x.get('valor'), 'valor', 0, MAX_MONTO)
+                    c.execute('INSERT INTO extractos (id, cuenta_id, corte, valor) VALUES (?, ?, ?, ?)',
+                              (eid, cuenta['id'], corte, valor))
+
+                self._guardar_config_en(c, config)
+            except sqlite3.IntegrityError:
+                raise ErrorDatos('La copia de seguridad tiene registros duplicados o inconsistentes.') from None
 
     # ------------------------------------------------------------------ lote
 

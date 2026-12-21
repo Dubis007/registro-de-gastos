@@ -41,7 +41,7 @@ export default {
     const form = h('form', { novalidate: true, 'aria-labelledby': 'registrar-titulo' }, f.elemento,
       h('div', { class: 'form-pie' }, boton,
         h('button', { type: 'button', class: 'boton sutil', onclick: () => { f.reiniciar(); f.enfocar(); } }, 'Limpiar'),
-        h('p', { class: 'ayuda separa' }, 'Enter o Ctrl+Enter para guardar')));
+        h('p', { class: 'ayuda separa ayuda-teclado' }, 'Enter o Ctrl+Enter para guardar')));
     let guardando = false;
     form.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

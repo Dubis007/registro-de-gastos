@@ -1,6 +1,10 @@
-// Arma las hojas de Excel con todos los datos y le pide al servidor que guarde el archivo.
+// Arma las hojas de Excel con todos los datos y guarda o descarga el archivo .xlsx.
 import { avisar } from './ui.js';
-import { estado, enviar, nombreCuenta, nombreCategoria, nombreSub, nombrePersona } from './estado.js';
+import {
+  estado, enviar, esModoServidor, descargarArchivo, marcaTiempoArchivo,
+  nombreCuenta, nombreCategoria, nombreSub, nombrePersona,
+} from './estado.js';
+import { crearXlsx } from './xlsx.js';
 import * as L from './logica.js';
 
 const TIPO_CUENTA = { banco: 'Banco', efectivo: 'Efectivo', credito: 'Tarjeta de crédito', inversion: 'Inversión' };
@@ -83,13 +87,24 @@ export function armarHojas(d, hoy = L.hoyISO()) {
 
 export async function exportarExcel() {
   try {
-    const r = await enviar('POST', 'exportar', { hojas: armarHojas(estado.datos) });
-    avisar(`Se guardó el archivo ${r.archivo} en la carpeta exportes.`, {
-      accion: {
-        texto: 'Abrir', icono: 'tabla',
-        alHacer: () => enviar('POST', 'abrir', { que: 'exporte', archivo: r.archivo }),
-      },
+    const hojas = armarHojas(estado.datos);
+    if (esModoServidor()) {
+      const r = await enviar('POST', 'exportar', { hojas });
+      avisar(`Se guardó el archivo ${r.archivo} en la carpeta exportes.`, {
+        accion: {
+          texto: 'Abrir', icono: 'tabla',
+          alHacer: () => enviar('POST', 'abrir', { que: 'exporte', archivo: r.archivo }),
+        },
+      });
+      return;
+    }
+    const bytes = crearXlsx(hojas);
+    const nombre = `registro_${marcaTiempoArchivo()}.xlsx`;
+    const blob = new Blob([bytes], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
+    descargarArchivo(blob, nombre);
+    avisar(`Se descargó el archivo ${nombre}.`);
   } catch (e) {
     avisar(e.message, { tipo: 'error' });
   }

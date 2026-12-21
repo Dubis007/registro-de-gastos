@@ -3,7 +3,10 @@ import {
   h, icono, vaciar, avisar, abrirDialogo, confirmar, campo, campoMonto, leerMonto, mostrarError, limpiarErrores,
   enfocarCampo, opcionesSelect, uid,
 } from '../ui.js';
-import { estado, api, enviar, nombreCuenta, nombreCategoria, nombreSub } from '../estado.js';
+import {
+  estado, api, enviar, esModoServidor, construirRespaldo, descargarArchivo, marcaTiempoArchivo,
+  nombreCuenta, nombreCategoria, nombreSub,
+} from '../estado.js';
 import { exportarExcel } from '../exportar.js';
 import { atajosActivos, ponerAtajos } from '../atajos.js';
 import * as L from '../logica.js';
@@ -359,7 +362,57 @@ function listaFijos() {
 }
 
 function respaldo() {
-  return h('div', { class: 'form-linea' },
+  const archivo = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  archivo.addEventListener('change', async () => {
+    const file = archivo.files?.[0];
+    archivo.value = '';
+    if (!file) return;
+    let carga;
+    try {
+      carga = JSON.parse(await file.text());
+    } catch {
+      avisar('El archivo seleccionado no es un JSON válido.', { tipo: 'error' });
+      return;
+    }
+    if (carga?.formato !== 'registroDEgastos' || carga?.version !== 1 || !carga?.datos || typeof carga.datos !== 'object') {
+      avisar('El archivo no es una copia de seguridad de Registro de gastos.', { tipo: 'error' });
+      return;
+    }
+    const d = carga.datos;
+    const nMovs = Array.isArray(d.movimientos) ? d.movimientos.length : 0;
+    const nCuentas = Array.isArray(d.cuentas) ? d.cuentas.length : 0;
+    const nPersonas = Array.isArray(d.personas) ? d.personas.length : 0;
+    const fechaCopia = typeof carga.exportado === 'string' && carga.exportado.length >= 10
+      ? carga.exportado.slice(0, 10) : 'fecha desconocida';
+    const ok = await confirmar({
+      titulo: '¿Restaurar copia de seguridad?',
+      mensaje: [
+        `Archivo del ${fechaCopia}: ${nCuentas} cuentas, ${nMovs} movimientos y ${nPersonas} personas.`,
+        'Reemplazará los datos actuales de este dispositivo.',
+      ],
+      aceptar: 'Restaurar copia',
+      peligro: true,
+    });
+    if (!ok) return;
+    try {
+      const r = await api('POST', 'importar', carga);
+      dispatchEvent(new CustomEvent('apariencia-actualizada', { detail: r.datos?.config?.apariencia ?? null }));
+      avisar(r.respaldo_previo
+        ? `Copia restaurada. Se guardó un respaldo previo en ${r.respaldo_previo}.`
+        : 'Copia de seguridad restaurada.');
+    } catch (e) {
+      avisar(e.message, { tipo: 'error' });
+    }
+  });
+
+  const descargarJson = () => {
+    const json = JSON.stringify(construirRespaldo(estado.datos), null, 2);
+    const nombre = `respaldo_gastos_${marcaTiempoArchivo()}.json`;
+    descargarArchivo(new Blob([json], { type: 'application/json; charset=utf-8' }), nombre);
+    avisar(`Se descargó ${nombre}. Guárdelo en un lugar seguro o envíeselo si cambia de dispositivo.`);
+  };
+
+  const botonesServidor = esModoServidor() ? [
     h('button', {
       type: 'button', class: 'boton',
       onclick: async () => {
@@ -375,7 +428,16 @@ function respaldo() {
       icono('carpeta', { tam: 18 }), 'Abrir carpeta de copias'),
     h('button', { type: 'button', class: 'boton', onclick: () => exportarExcel() }, icono('tabla', { tam: 18 }), 'Exportar todo a Excel'),
     h('button', { type: 'button', class: 'boton', onclick: () => enviar('POST', 'abrir', { que: 'exportes' }).catch((e) => avisar(e.message, { tipo: 'error' })) },
-      icono('carpeta', { tam: 18 }), 'Abrir carpeta de Excel'));
+      icono('carpeta', { tam: 18 }), 'Abrir carpeta de Excel'),
+  ] : [
+    h('button', { type: 'button', class: 'boton', onclick: () => exportarExcel() }, icono('tabla', { tam: 18 }), 'Exportar todo a Excel'),
+  ];
+
+  return h('div', { class: 'form-linea' },
+    ...botonesServidor,
+    h('button', { type: 'button', class: 'boton', onclick: descargarJson }, icono('descargar', { tam: 18 }), 'Descargar copia (.json)'),
+    h('button', { type: 'button', class: 'boton', onclick: () => archivo.click() }, icono('respaldo', { tam: 18 }), 'Restaurar copia (.json)'),
+    archivo);
 }
 
 function atajos() {
@@ -414,8 +476,10 @@ function apagar() {
 
 export default {
   render(main, ruta) {
+    const servidor = esModoServidor();
     const indice = [['metas', 'Metas'], ['cuentas', 'Cuentas'], ['categorias', 'Categorías'], ['fijos', 'Gastos fijos'],
-      ['apariencia', 'Apariencia'], ['atajos', 'Atajos'], ['respaldo', 'Copias y Excel'], ['cerrar', 'Cerrar']];
+      ['apariencia', 'Apariencia'], ['atajos', 'Atajos'], ['respaldo', 'Copias y Excel']];
+    if (servidor) indice.push(['cerrar', 'Cerrar']);
     vaciar(main,
       h('div', { class: 'cabecera' }, h('h1', null, 'Ajustes')),
       h('nav', { class: 'ajustes-indice', 'aria-label': 'Secciones de ajustes' },
@@ -439,9 +503,11 @@ export default {
         h('p', null, h('button', { type: 'button', class: 'boton', popovertarget: 'apariencia' }, icono('sol', { tam: 18 }), 'Ajustar la apariencia'))),
       seccion('atajos', 'Atajos de teclado', atajos()),
       seccion('respaldo', 'Copias de seguridad y Excel',
-        h('p', { class: 'ayuda' }, 'El programa hace una copia sola cada día antes del primer cambio y guarda las de los últimos 30 días.'),
+        h('p', { class: 'ayuda' }, servidor
+          ? 'El programa hace una copia sola cada día antes del primer cambio (últimos 30 días). También puede descargar una copia portable (.json) para pasarla a su teléfono.'
+          : 'Sus datos se guardan solo en este teléfono o navegador. Descargue una copia (.json) de vez en cuando para no perder su historial si cambia de dispositivo.'),
         respaldo()),
-      seccion('cerrar', 'Cerrar el programa', apagar()));
+      servidor ? seccion('cerrar', 'Cerrar el programa', apagar()) : null);
 
     const ir = ruta.params.get('ir');
     return {

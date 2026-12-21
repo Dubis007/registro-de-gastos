@@ -1,6 +1,6 @@
 // Arranque: menú, rutas, atajos de teclado, apariencia y conexión con el servidor.
 import { h, icono, vaciar } from './ui.js';
-import { estado, cargar, alCambiar, enviar } from './estado.js';
+import { estado, cargar, alCambiar, enviar, esModoServidor } from './estado.js';
 import { leerRuta } from './ruta.js';
 import { atajosActivos } from './atajos.js';
 import * as L from './logica.js';
@@ -189,14 +189,26 @@ function iniciarApariencia() {
     });
     return { input, pintar, clave };
   });
-  document.getElementById('apariencia-restablecer').addEventListener('click', () => {
-    a = { ...APARIENCIA_INICIAL };
+  const aplicarEstado = (nuevo) => {
+    a = { ...(nuevo ?? APARIENCIA_INICIAL) };
+    a = { claridad: a.claridad ?? 0.5, intensidad: a.intensidad ?? 0.5 };
     for (const c of controles) {
       c.input.value = String(Math.round(a[c.clave] * 100));
       c.pintar();
     }
     aplicarApariencia(a);
+    try {
+      localStorage.setItem('apariencia', JSON.stringify(a));
+    } catch {
+      /* sin espacio */
+    }
+  };
+  document.getElementById('apariencia-restablecer').addEventListener('click', () => {
+    aplicarEstado(APARIENCIA_INICIAL);
     guardarApariencia(a);
+  });
+  addEventListener('apariencia-actualizada', (e) => {
+    aplicarEstado(e.detail);
   });
   const panel = document.getElementById('apariencia');
   panel.addEventListener('toggle', (e) => {
@@ -211,7 +223,7 @@ function avisoSinConexion() {
   const reintentar = h('button', { type: 'button', class: 'boton pequeno' }, 'Reintentar');
   const barra = h('div', { class: 'sin-conexion', role: 'alert' },
     icono('alerta'),
-    h('p', null, 'Se perdió la conexión con el programa. Si lo cerró, ábralo otra vez con el acceso directo «Abrir registro de gastos».'),
+    h('p', null, 'Se perdió la conexión con el programa. Si lo cerró, ábralo otra vez para continuar.'),
     reintentar);
   reintentar.addEventListener('click', async () => {
     try {
@@ -258,6 +270,15 @@ async function arrancar() {
     return;
   }
   iniciarApariencia();
+  if ('serviceWorker' in navigator) {
+    if (esModoServidor()) {
+      navigator.serviceWorker.getRegistrations()
+        .then((regs) => regs.forEach((r) => r.unregister()))
+        .catch(() => {});
+    } else {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
   setInterval(actualizarHoy, 60_000);
   if (!location.hash) history.replaceState(null, '', '#/inicio');
   alCambiar(alCambiarDatos);

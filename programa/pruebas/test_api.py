@@ -396,6 +396,40 @@ class PruebasServidor(unittest.TestCase):
         self.assertEqual(self.pedir('POST', '/api/abrir', {'que': 'exporte', 'archivo': 'registro_2000-01-01_000000.xlsx'})[0], 404)
         self.assertEqual(self.pedir('POST', '/api/abrir', {'que': 'sistema'})[0], 400)
 
+    def test_archivos_pwa(self):
+        estado, r, cuerpo = self.pedir('GET', '/manifest.webmanifest')
+        self.assertEqual(estado, 200)
+        self.assertIn('manifest', r.getheader('Content-Type'))
+        manifest = json.loads(cuerpo.decode('utf-8'))
+        self.assertEqual(manifest['display'], 'standalone')
+        for ruta, tipo in (('/sw.js', 'text/javascript'), ('/icono-192.png', 'image/png'),
+                           ('/icono-512.png', 'image/png'), ('/apple-touch-icon.png', 'image/png')):
+            with self.subTest(ruta=ruta):
+                est, resp, _ = self.pedir('GET', ruta)
+                self.assertEqual(est, 200)
+                self.assertTrue(resp.getheader('Content-Type').startswith(tipo))
+
+    def test_importar_copia_json(self):
+        r = self.crear(self.gasto(detalle='Antes de exportar'))
+        mid = r['id']
+        datos_exportados = self.pedir('GET', '/api/datos')[2]
+        copia = {'formato': 'registroDEgastos', 'version': 1, 'exportado': '2026-12-21T10:00:00Z', 'datos': datos_exportados}
+
+        # Se borra el movimiento y luego se restaura desde la copia JSON.
+        self.assertEqual(self.pedir('DELETE', f'/api/movimientos/{mid}')[0], 200)
+        estado, _, resp = self.pedir('POST', '/api/importar', copia)
+        self.assertEqual(estado, 200, resp)
+        self.assertTrue((self.raiz / 'respaldos' / resp['respaldo_previo']).is_file())
+        self.assertTrue(any(m['id'] == mid and m['detalle'] == 'Antes de exportar' for m in resp['datos']['movimientos']))
+
+        # Una copia inválida o rota no borra los datos actuales.
+        antes = self.contar_movimientos()
+        self.error('POST', '/api/importar', {'formato': 'otro', 'version': 1, 'datos': datos_exportados})
+        roto = json.loads(json.dumps(copia))
+        roto['datos']['movimientos'][0]['cuenta_id'] = 999999
+        self.error('POST', '/api/importar', roto)
+        self.assertEqual(self.contar_movimientos(), antes)
+
 
 if __name__ == '__main__':
     unittest.main()
