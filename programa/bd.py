@@ -13,14 +13,22 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-VERSION_ESQUEMA = 1
+VERSION_ESQUEMA = 2
 MAX_MONTO = 10 ** 12
 
 ESQUEMA = """
+CREATE TABLE IF NOT EXISTS tipos_cuenta (
+    id     INTEGER PRIMARY KEY,
+    nombre TEXT    NOT NULL,
+    base   TEXT    NOT NULL CHECK (base IN ('banco', 'efectivo', 'credito', 'inversion')),
+    orden  INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tipos_cuenta_nombre ON tipos_cuenta (nombre COLLATE NOCASE);
 CREATE TABLE IF NOT EXISTS cuentas (
     id            INTEGER PRIMARY KEY,
     nombre        TEXT    NOT NULL,
     tipo          TEXT    NOT NULL CHECK (tipo IN ('banco', 'efectivo', 'credito', 'inversion')),
+    tipo_id       INTEGER REFERENCES tipos_cuenta (id),
     inicio        TEXT    NOT NULL,
     saldo_inicial INTEGER,
     cupo          INTEGER,
@@ -111,6 +119,15 @@ CREATE TABLE IF NOT EXISTS config (
 """
 
 TIPOS_CUENTA = ('banco', 'efectivo', 'credito', 'inversion')
+
+TIPOS_CUENTA_INICIALES = [
+    # nombre, base
+    ('Banco o billetera digital', 'banco'),
+    ('Ahorros', 'banco'),
+    ('Efectivo', 'efectivo'),
+    ('Tarjeta de crédito', 'credito'),
+    ('Inversión', 'inversion'),
+]
 
 # Qué exige cada tipo de movimiento. El efecto sobre saldos se calcula en la
 # pantalla (web/logica.js); aquí solo se valida la forma del dato.
@@ -237,10 +254,17 @@ class Base:
         self.con.row_factory = sqlite3.Row
         self.con.execute('PRAGMA foreign_keys = ON')
         self.con.executescript(ESQUEMA)
-        if self.con.execute('PRAGMA user_version').fetchone()[0] == 0:
+        version = self.con.execute('PRAGMA user_version').fetchone()[0]
+        if version == 0:
             with self.transaccion() as c:
                 if not c.execute('SELECT 1 FROM cuentas LIMIT 1').fetchone():
                     self._sembrar(c, hoy or dt.date.today().isoformat())
+                else:
+                    self._migrar_v2(c)
+                c.execute(f'PRAGMA user_version = {VERSION_ESQUEMA}')
+        elif version < 2:
+            with self.transaccion() as c:
+                self._migrar_v2(c)
                 c.execute(f'PRAGMA user_version = {VERSION_ESQUEMA}')
 
     def cerrar(self):
@@ -258,12 +282,36 @@ class Base:
                 raise
             self.con.execute('COMMIT')
 
+    def _sembrar_tipos_cuenta(self, c):
+        por_base = {}
+        for orden, (nombre, base) in enumerate(TIPOS_CUENTA_INICIALES, 1):
+            tid = c.execute(
+                'INSERT INTO tipos_cuenta (nombre, base, orden) VALUES (?, ?, ?)',
+                (nombre, base, orden)).lastrowid
+            por_base.setdefault(base, tid)
+        return por_base
+
+    def _migrar_v2(self, c):
+        cols = {r['name'] for r in c.execute('PRAGMA table_info(cuentas)')}
+        if 'tipo_id' not in cols:
+            c.execute('ALTER TABLE cuentas ADD COLUMN tipo_id INTEGER REFERENCES tipos_cuenta (id)')
+        filas = list(c.execute('SELECT id, base FROM tipos_cuenta ORDER BY orden, id'))
+        if not filas:
+            por_base = self._sembrar_tipos_cuenta(c)
+        else:
+            por_base = {}
+            for f in filas:
+                por_base.setdefault(f['base'], f['id'])
+        for base, tid in por_base.items():
+            c.execute('UPDATE cuentas SET tipo_id = ? WHERE tipo_id IS NULL AND tipo = ?', (tid, base))
+
     def _sembrar(self, c, hoy):
+        por_base = self._sembrar_tipos_cuenta(c)
         for orden, (nombre, tipo, nota, cupo, corte, pago) in enumerate(CUENTAS_INICIALES, 1):
             c.execute(
-                'INSERT INTO cuentas (nombre, tipo, inicio, saldo_inicial, cupo, dia_corte, dia_pago, nota, orden)'
-                ' VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)',
-                (nombre, tipo, hoy, cupo, corte, pago, nota, orden))
+                'INSERT INTO cuentas (nombre, tipo, tipo_id, inicio, saldo_inicial, cupo, dia_corte, dia_pago, nota, orden)'
+                ' VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)',
+                (nombre, tipo, por_base.get(tipo), hoy, cupo, corte, pago, nota, orden))
         for orden, (tipo, nombre, clave, subs) in enumerate(CATEGORIAS_INICIALES, 1):
             cid = c.execute('INSERT INTO categorias (nombre, tipo, clave, orden) VALUES (?, ?, ?, ?)',
                             (nombre, tipo, clave, orden)).lastrowid
@@ -285,6 +333,7 @@ class Base:
         with self.lock:
             c = self.con
             filas = lambda sql: [dict(r) for r in c.execute(sql)]  # noqa: E731
+            tipos_cuenta = filas('SELECT * FROM tipos_cuenta ORDER BY orden, id')
             cuentas = filas('SELECT * FROM cuentas ORDER BY archivada, orden, id')
             categorias = filas('SELECT * FROM categorias ORDER BY tipo, archivada, orden, id')
             subcategorias = filas('SELECT * FROM subcategorias ORDER BY categoria_id, orden, id')
@@ -305,6 +354,7 @@ class Base:
         for x in cuentas + categorias + personas:
             x['archivada'] = bool(x['archivada'])
         return {
+            'tipos_cuenta': tipos_cuenta,
             'cuentas': cuentas,
             'categorias': categorias,
             'subcategorias': subcategorias,
@@ -488,10 +538,39 @@ class Base:
 
     # --------------------------------------------- cuentas, categorías, etc.
 
+    def _val_tipos_cuenta(self, c, d, actual):
+        base = d.get('base')
+        if base not in TIPOS_CUENTA:
+            raise ErrorDatos('El funcionamiento elegido no es válido.', 'base')
+        if actual and base != actual['base'] and c.execute(
+                'SELECT 1 FROM cuentas WHERE tipo_id = ? LIMIT 1', (actual['id'],)).fetchone():
+            raise ErrorDatos(
+                'Este tipo ya tiene cuentas asignadas: puede cambiarle el nombre, pero no cómo funciona.',
+                'base')
+        return {
+            'nombre': _texto(d.get('nombre'), 'nombre', 40, requerido=True),
+            'base': base,
+            'orden': _entero(d.get('orden') or 0, 'orden', -10 ** 6, 10 ** 6),
+        }
+
     def _val_cuentas(self, c, d, actual):
-        tipo = d.get('tipo')
-        if tipo not in TIPOS_CUENTA:
-            raise ErrorDatos('El tipo de cuenta no es válido.', 'tipo')
+        tipo_id = d.get('tipo_id')
+        if actual and tipo_id == actual['tipo_id'] and d.get('tipo') not in (None, '', actual['tipo']):
+            tipo_id = None
+        if tipo_id not in (None, ''):
+            fila_tipo = self._existe(c, 'tipos_cuenta', tipo_id, 'tipo_id', 'El tipo de cuenta no existe.')
+            tipo_id = fila_tipo['id']
+            tipo = fila_tipo['base']
+        else:
+            tipo = d.get('tipo')
+            if tipo not in TIPOS_CUENTA:
+                raise ErrorDatos('El tipo de cuenta no es válido.', 'tipo')
+            if actual and actual['tipo_id'] is not None and actual['tipo'] == tipo:
+                tipo_id = actual['tipo_id']
+            else:
+                fila_tipo = c.execute(
+                    'SELECT id FROM tipos_cuenta WHERE base = ? ORDER BY orden, id LIMIT 1', (tipo,)).fetchone()
+                tipo_id = fila_tipo['id'] if fila_tipo else None
         if actual and tipo != actual['tipo'] and c.execute(
                 'SELECT 1 FROM movimientos WHERE cuenta_id = ? OR destino_id = ? LIMIT 1',
                 (actual['id'], actual['id'])).fetchone():
@@ -499,6 +578,7 @@ class Base:
         v = {
             'nombre': _texto(d.get('nombre'), 'nombre', 60, requerido=True),
             'tipo': tipo,
+            'tipo_id': tipo_id,
             'inicio': _fecha(d.get('inicio'), 'inicio'),
             'saldo_inicial': _entero(d.get('saldo_inicial'), 'saldo_inicial', -MAX_MONTO, MAX_MONTO, nulo=True),
             'cupo': None, 'dia_corte': None, 'dia_pago': None,
@@ -565,13 +645,17 @@ class Base:
         return v
 
     ENTIDADES = {
+        'tipos_cuenta': 'Este tipo está en uso por una o más cuentas. Cambie el tipo de esas cuentas primero.',
         'cuentas': 'Esta cuenta tiene movimientos. Puede archivarla en vez de borrarla.',
         'categorias': 'Esta categoría tiene movimientos. Puede archivarla en vez de borrarla.',
         'subcategorias': None,
         'personas': 'Esta persona tiene movimientos. Puede archivarla en vez de borrarla.',
         'fijos': None,
     }
-    _DUPLICADO = {'personas': 'Ya existe una persona con ese nombre.'}
+    _DUPLICADO = {
+        'tipos_cuenta': 'Ya existe un tipo de cuenta con ese nombre.',
+        'personas': 'Ya existe una persona con ese nombre.',
+    }
 
     def _entidad(self, entidad):
         if entidad not in self.ENTIDADES:
@@ -611,6 +695,9 @@ class Base:
         eid = _entero(eid, 'id', 1)
         try:
             with self.transaccion() as c:
+                if entidad == 'tipos_cuenta':
+                    if c.execute('SELECT count(*) FROM tipos_cuenta').fetchone()[0] <= 1:
+                        raise ErrorDatos('Debe quedar al menos un tipo de cuenta.', estado=409)
                 if entidad == 'categorias':
                     fila = c.execute('SELECT clave FROM categorias WHERE id = ?', (eid,)).fetchone()
                     if fila and fila['clave']:
@@ -716,6 +803,9 @@ class Base:
         if carga.get('formato') != 'registroDEgastos' or carga.get('version') != 1:
             raise ErrorDatos('El archivo no es una copia de seguridad válida de Registro de gastos.')
         datos = _objeto(carga.get('datos'))
+        tipos_cuenta = datos.get('tipos_cuenta')
+        if tipos_cuenta is not None and not isinstance(tipos_cuenta, list):
+            raise ErrorDatos('La copia de seguridad no contiene una lista válida en "tipos_cuenta".', 'tipos_cuenta')
         cuentas = self._lista(datos, 'cuentas')
         categorias = self._lista(datos, 'categorias')
         subcategorias = self._lista(datos, 'subcategorias')
@@ -729,18 +819,28 @@ class Base:
 
         with self.transaccion() as c:
             for tabla in ('partes', 'movimientos', 'cierres', 'extractos', 'fijos',
-                          'subcategorias', 'personas', 'categorias', 'cuentas', 'config'):
+                          'subcategorias', 'personas', 'categorias', 'cuentas', 'tipos_cuenta', 'config'):
                 c.execute(f'DELETE FROM {tabla}')
 
             try:
+                if tipos_cuenta:
+                    for x in tipos_cuenta:
+                        _objeto(x)
+                        tid = _entero(x.get('id'), 'tipos_cuenta.id', 1)
+                        v = self._val_tipos_cuenta(c, x, None)
+                        c.execute('INSERT INTO tipos_cuenta (id, nombre, base, orden) VALUES (?, ?, ?, ?)',
+                                  (tid, v['nombre'], v['base'], v['orden']))
+                else:
+                    self._sembrar_tipos_cuenta(c)
+
                 for x in cuentas:
                     _objeto(x)
                     cid = _entero(x.get('id'), 'cuentas.id', 1)
                     v = self._val_cuentas(c, x, None)
                     c.execute(
-                        'INSERT INTO cuentas (id, nombre, tipo, inicio, saldo_inicial, cupo, dia_corte, dia_pago, nota, orden, archivada)'
-                        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                        (cid, v['nombre'], v['tipo'], v['inicio'], v['saldo_inicial'], v['cupo'],
+                        'INSERT INTO cuentas (id, nombre, tipo, tipo_id, inicio, saldo_inicial, cupo, dia_corte, dia_pago, nota, orden, archivada)'
+                        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        (cid, v['nombre'], v['tipo'], v['tipo_id'], v['inicio'], v['saldo_inicial'], v['cupo'],
                          v['dia_corte'], v['dia_pago'], v['nota'], v['orden'], v['archivada']))
 
                 for x in categorias:

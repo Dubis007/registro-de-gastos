@@ -2,12 +2,11 @@
 import { avisar } from './ui.js';
 import {
   estado, enviar, esModoServidor, descargarArchivo, marcaTiempoArchivo,
-  nombreCuenta, nombreCategoria, nombreSub, nombrePersona,
+  nombreCuenta, nombreTipoCuenta, nombreCategoria, nombreSub, nombrePersona,
 } from './estado.js';
 import { crearXlsx } from './xlsx.js';
 import * as L from './logica.js';
 
-const TIPO_CUENTA = { banco: 'Banco', efectivo: 'Efectivo', credito: 'Tarjeta de crédito', inversion: 'Inversión' };
 const col = (titulo, tipo = 'texto', ancho = 14) => ({ titulo, tipo, ancho });
 
 export function armarHojas(d, hoy = L.hoyISO()) {
@@ -38,7 +37,7 @@ export function armarHojas(d, hoy = L.hoyISO()) {
       col('Saldo hoy', 'moneda', 16), col('Deuda hoy', 'moneda', 14), col('Archivada', 'texto', 10), col('Nota', 'texto', 50)],
     filas: d.cuentas.map((c) => {
       const s = saldos.get(c.id) ?? 0;
-      return [c.nombre, TIPO_CUENTA[c.tipo], c.inicio, c.saldo_inicial, c.tipo === 'credito' ? null : s,
+      return [c.nombre, nombreTipoCuenta(c), c.inicio, c.saldo_inicial, c.tipo === 'credito' ? null : s,
         c.tipo === 'credito' ? L.deudaDe(s) : null, c.archivada ? 'Sí' : '', c.nota];
     }),
   };

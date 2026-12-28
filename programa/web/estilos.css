@@ -275,6 +275,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ----------------------------------------------------------------- campos */
 
 .campo { display: grid; gap: 0.3rem; align-content: start; }
+.acciones-campo { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.25rem; }
 .campo > label, .etiqueta { font-weight: 500; }
 .campo .opcional, .etiqueta .opcional { color: var(--texto-2); font-weight: 400; }
 

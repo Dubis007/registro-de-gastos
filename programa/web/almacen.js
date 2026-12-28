@@ -10,6 +10,14 @@ const TIPOS_CON_CUOTAS = new Set(['gasto', 'presto', 'encargo']);
 const CLAVES_CONFIG = new Set(['tope_gasto', 'meta_ahorro', 'apariencia']);
 const TABLAS = ['cuentas', 'categorias', 'subcategorias', 'personas', 'fijos', 'movimientos', 'cierres', 'extractos'];
 
+export const TIPOS_CUENTA_INICIALES = [
+  ['Banco o billetera digital', 'banco'],
+  ['Ahorros', 'banco'],
+  ['Efectivo', 'efectivo'],
+  ['Tarjeta de crédito', 'credito'],
+  ['Inversión', 'inversion'],
+];
+
 const REGLAS = {
   gasto:         { cuenta: true,  destino: false, persona: false, cat: 'gasto' },
   ingreso:       { cuenta: true,  destino: false, persona: false, cat: 'ingreso' },
@@ -118,11 +126,55 @@ function validarTexto(valor, campo, maximo, requerido = false) {
   return limpio;
 }
 
+function sembrarTiposCuenta(s) {
+  const porBase = new Map();
+  TIPOS_CUENTA_INICIALES.forEach(([nombre, base], idx) => {
+    const id = s.sigId.tipos_cuenta++;
+    s.datos.tipos_cuenta.push({ id, nombre, base, orden: idx + 1 });
+    if (!porBase.has(base)) porBase.set(base, id);
+  });
+  return porBase;
+}
+
+function migrarV2(s) {
+  let cambio = false;
+  if (!s.sigId.tipos_cuenta) {
+    s.sigId.tipos_cuenta = 1;
+    cambio = true;
+  }
+  if (!Array.isArray(s.datos.tipos_cuenta)) {
+    s.datos.tipos_cuenta = [];
+    cambio = true;
+  }
+  const porBase = new Map();
+  if (!s.datos.tipos_cuenta.length) {
+    for (const [k, v] of sembrarTiposCuenta(s)) porBase.set(k, v);
+    cambio = true;
+  } else {
+    for (const t of s.datos.tipos_cuenta) {
+      if (!porBase.has(t.base)) porBase.set(t.base, t.id);
+      if (t.id >= s.sigId.tipos_cuenta) s.sigId.tipos_cuenta = t.id + 1;
+    }
+  }
+  for (const c of s.datos.cuentas ?? []) {
+    if (c.tipo_id == null) {
+      c.tipo_id = porBase.get(c.tipo) ?? null;
+      cambio = true;
+    }
+  }
+  if ((s.versionEsquema ?? 1) < 2) {
+    s.versionEsquema = 2;
+    cambio = true;
+  }
+  return cambio;
+}
+
 function sembrar(hoy) {
   const s = {
-    versionEsquema: 1,
-    sigId: { cuentas: 1, categorias: 1, subcategorias: 1, personas: 1, fijos: 1, movimientos: 1, cierres: 1, extractos: 1 },
+    versionEsquema: 2,
+    sigId: { tipos_cuenta: 1, cuentas: 1, categorias: 1, subcategorias: 1, personas: 1, fijos: 1, movimientos: 1, cierres: 1, extractos: 1 },
     datos: {
+      tipos_cuenta: [],
       cuentas: [],
       categorias: [],
       subcategorias: [],
@@ -134,9 +186,10 @@ function sembrar(hoy) {
       config: { tope_gasto: null, meta_ahorro: null, apariencia: null },
     },
   };
+  const porBase = sembrarTiposCuenta(s);
   CUENTAS_INICIALES.forEach(([nombre, tipo, nota, cupo, dia_corte, dia_pago], idx) => {
     s.datos.cuentas.push({
-      id: s.sigId.cuentas++, nombre, tipo, inicio: hoy, saldo_inicial: null, cupo, dia_corte, dia_pago, nota,
+      id: s.sigId.cuentas++, nombre, tipo, tipo_id: porBase.get(tipo) ?? null, inicio: hoy, saldo_inicial: null, cupo, dia_corte, dia_pago, nota,
       orden: idx + 1, archivada: false,
     });
   });
@@ -157,6 +210,7 @@ function compararTexto(a, b) {
 }
 
 function ordenarDatos(d) {
+  d.tipos_cuenta.sort((a, b) => (a.orden - b.orden) || (a.id - b.id));
   d.cuentas.sort((a, b) => (Number(a.archivada) - Number(b.archivada)) || (a.orden - b.orden) || (a.id - b.id));
   d.categorias.sort((a, b) => compararTexto(a.tipo, b.tipo) || (Number(a.archivada) - Number(b.archivada)) || (a.orden - b.orden) || (a.id - b.id));
   d.subcategorias.sort((a, b) => (a.categoria_id - b.categoria_id) || (a.orden - b.orden) || (a.id - b.id));
@@ -181,6 +235,8 @@ export class Almacen {
     let guardado = await this.persistencia.cargar();
     if (!guardado) {
       guardado = sembrar(this.hoy());
+      await this.persistencia.guardar(guardado);
+    } else if (migrarV2(guardado)) {
       await this.persistencia.guardar(guardado);
     }
     this._estado = guardado;
@@ -336,15 +392,49 @@ export class Almacen {
     return mid;
   }
 
+  _valTiposCuenta(d, entrada, actual) {
+    const base = entrada.base;
+    if (!TIPOS_CUENTA.has(base)) throw new ErrorLocal('El funcionamiento elegido no es válido.', 'base');
+    if (actual && base !== actual.base && d.cuentas.some((c) => c.tipo_id === actual.id)) {
+      throw new ErrorLocal('Este tipo ya tiene cuentas asignadas: puede cambiarle el nombre, pero no cómo funciona.', 'base');
+    }
+    const nombre = validarTexto(entrada.nombre, 'nombre', 40, true);
+    const choca = d.tipos_cuenta.some((t) => t.nombre.toLowerCase() === nombre.toLowerCase() && (!actual || t.id !== actual.id));
+    if (choca) throw new ErrorLocal('Ya existe un tipo de cuenta con ese nombre.', 'nombre', 409);
+    return {
+      nombre,
+      base,
+      orden: validarEntero(entrada.orden || 0, 'orden', -1000000, 1000000),
+    };
+  }
+
   _valCuentas(d, entrada, actual) {
-    const tipo = entrada.tipo;
-    if (!TIPOS_CUENTA.has(tipo)) throw new ErrorLocal('El tipo de cuenta no es válido.', 'tipo');
+    let tipoId = entrada.tipo_id;
+    if (actual && tipoId === actual.tipo_id && entrada.tipo && entrada.tipo !== actual.tipo) {
+      tipoId = null;
+    }
+    let tipo;
+    if (tipoId !== null && tipoId !== undefined && tipoId !== '') {
+      const filaTipo = this._existe(d, 'tipos_cuenta', tipoId, 'tipo_id', 'El tipo de cuenta no existe.');
+      tipoId = filaTipo.id;
+      tipo = filaTipo.base;
+    } else {
+      tipo = entrada.tipo;
+      if (!TIPOS_CUENTA.has(tipo)) throw new ErrorLocal('El tipo de cuenta no es válido.', 'tipo');
+      if (actual && actual.tipo_id != null && actual.tipo === tipo) {
+        tipoId = actual.tipo_id;
+      } else {
+        const filaTipo = d.tipos_cuenta.find((t) => t.base === tipo);
+        tipoId = filaTipo ? filaTipo.id : null;
+      }
+    }
     if (actual && tipo !== actual.tipo && d.movimientos.some((m) => m.cuenta_id === actual.id || m.destino_id === actual.id)) {
       throw new ErrorLocal('No se puede cambiar el tipo de una cuenta que ya tiene movimientos.', 'tipo');
     }
     const v = {
       nombre: validarTexto(entrada.nombre, 'nombre', 60, true),
       tipo,
+      tipo_id: tipoId,
       inicio: validarFecha(entrada.inicio, 'inicio'),
       saldo_inicial: validarEntero(entrada.saldo_inicial, 'saldo_inicial', -MAX_MONTO, MAX_MONTO, true),
       cupo: null,
@@ -423,6 +513,7 @@ export class Almacen {
     const d = s.datos;
     validarObjeto(entrada);
     const validadores = {
+      tipos_cuenta: (x, act) => this._valTiposCuenta(d, x, act),
       cuentas: (x, act) => this._valCuentas(d, x, act),
       categorias: (x, act) => this._valCategorias(d, x, act),
       subcategorias: (x, act) => this._valSubcategorias(d, x, act),
@@ -449,6 +540,7 @@ export class Almacen {
 
   _borrarEntidad(s, entidad, eidRaw) {
     const mensajesUso = {
+      tipos_cuenta: 'Este tipo está en uso por una o más cuentas. Cambie el tipo de esas cuentas primero.',
       cuentas: 'Esta cuenta tiene movimientos. Puede archivarla en vez de borrarla.',
       categorias: 'Esta categoría tiene movimientos. Puede archivarla en vez de borrarla.',
       subcategorias: null,
@@ -461,7 +553,14 @@ export class Almacen {
     const idx = d[entidad].findIndex((x) => x.id === eid);
     if (idx < 0) throw new ErrorLocal('El registro ya no existe.', null, 404);
 
-    if (entidad === 'cuentas') {
+    if (entidad === 'tipos_cuenta') {
+      if (d.tipos_cuenta.length <= 1) {
+        throw new ErrorLocal('Debe quedar al menos un tipo de cuenta.', null, 409);
+      }
+      if (d.cuentas.some((c) => c.tipo_id === eid)) {
+        throw new ErrorLocal(mensajesUso.tipos_cuenta, null, 409);
+      }
+    } else if (entidad === 'cuentas') {
       if (d.movimientos.some((m) => m.cuenta_id === eid || m.destino_id === eid)) {
         throw new ErrorLocal(mensajesUso.cuentas, null, 409);
       }
@@ -588,6 +687,9 @@ export class Almacen {
       throw new ErrorLocal('El archivo no es una copia de seguridad válida de Registro de gastos.');
     }
     const datos = validarObjeto(carga.datos);
+    if (datos.tipos_cuenta !== undefined && !Array.isArray(datos.tipos_cuenta)) {
+      throw new ErrorLocal('La copia de seguridad no contiene una lista válida en "tipos_cuenta".', 'tipos_cuenta');
+    }
     for (const k of TABLAS) {
       if (!Array.isArray(datos[k])) {
         throw new ErrorLocal(`La copia de seguridad no contiene una lista válida en "${k}".`, k);
@@ -597,9 +699,10 @@ export class Almacen {
     validarObjeto(config);
 
     const nuevo = {
-      versionEsquema: 1,
-      sigId: { cuentas: 1, categorias: 1, subcategorias: 1, personas: 1, fijos: 1, movimientos: 1, cierres: 1, extractos: 1 },
+      versionEsquema: 2,
+      sigId: { tipos_cuenta: 1, cuentas: 1, categorias: 1, subcategorias: 1, personas: 1, fijos: 1, movimientos: 1, cierres: 1, extractos: 1 },
       datos: {
+        tipos_cuenta: [],
         cuentas: [],
         categorias: [],
         subcategorias: [],
@@ -620,6 +723,16 @@ export class Almacen {
       if (id >= nuevo.sigId[tabla]) nuevo.sigId[tabla] = id + 1;
       return id;
     };
+
+    if (datos.tipos_cuenta?.length) {
+      for (const x of datos.tipos_cuenta) {
+        validarObjeto(x);
+        const id = registrarId('tipos_cuenta', x.id, 'tipos_cuenta.id');
+        nuevo.datos.tipos_cuenta.push({ id, ...this._valTiposCuenta(nuevo.datos, x, null) });
+      }
+    } else {
+      sembrarTiposCuenta(nuevo);
+    }
 
     for (const x of datos.cuentas) {
       validarObjeto(x);
@@ -723,7 +836,7 @@ export class Almacen {
         else if (n === 2 && metodo === 'PUT') respuesta.id = this._actualizarMovimiento(clon, this._idRuta(partes[1]), cuerpo);
         else if (n === 2 && metodo === 'DELETE') respuesta.id = this._borrarMovimiento(clon, this._idRuta(partes[1]));
         else throw new ErrorLocal('Método no permitido.', null, 405);
-      } else if (['cuentas', 'categorias', 'subcategorias', 'personas', 'fijos'].includes(recurso)) {
+      } else if (['tipos_cuenta', 'cuentas', 'categorias', 'subcategorias', 'personas', 'fijos'].includes(recurso)) {
         if (n === 1 && metodo === 'POST') respuesta.id = this._guardarEntidad(clon, recurso, null, cuerpo);
         else if (n === 2 && metodo === 'PUT') respuesta.id = this._guardarEntidad(clon, recurso, this._idRuta(partes[1]), cuerpo);
         else if (n === 2 && metodo === 'DELETE') respuesta.id = this._borrarEntidad(clon, recurso, this._idRuta(partes[1]));

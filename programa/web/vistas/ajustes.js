@@ -1,17 +1,22 @@
 // Ajustes: metas, cuentas, categorías, gastos fijos, atajos, copias de seguridad y Excel.
 import {
-  h, icono, vaciar, avisar, abrirDialogo, confirmar, campo, campoMonto, leerMonto, mostrarError, limpiarErrores,
+  h, icono, vaciar, avisar, abrirDialogo, confirmar, campo, campoMonto, leerMonto, mostrarError, limpiarError, limpiarErrores,
   enfocarCampo, opcionesSelect, uid,
 } from '../ui.js';
 import {
-  estado, api, enviar, esModoServidor, construirRespaldo, descargarArchivo, marcaTiempoArchivo,
-  nombreCuenta, nombreCategoria, nombreSub,
+  estado, api, enviar, alCambiar, esModoServidor, construirRespaldo, descargarArchivo, marcaTiempoArchivo,
+  nombreCuenta, nombreTipoCuenta, nombreCategoria, nombreSub,
 } from '../estado.js';
 import { exportarExcel } from '../exportar.js';
 import { atajosActivos, ponerAtajos } from '../atajos.js';
 import * as L from '../logica.js';
 
-const TIPO_CUENTA = { banco: 'Banco o billetera digital', efectivo: 'Efectivo', credito: 'Tarjeta de crédito', inversion: 'Inversión' };
+const COMPORTAMIENTOS = {
+  banco: 'Dinero disponible (cuenta, ahorros, billetera)',
+  efectivo: 'Efectivo (dinero en mano)',
+  credito: 'Tarjeta de crédito (cupo, corte y cuotas)',
+  inversion: 'Inversión o reserva aparte (fuera del disponible)',
+};
 
 function errorEn(cuerpo, e) {
   const zona = e.campo ? cuerpo.querySelector(`[data-campo="${CSS.escape(e.campo)}"]`) : null;
@@ -23,17 +28,140 @@ function errorEn(cuerpo, e) {
   }
 }
 
+// --------------------------------------------------------- tipos de cuenta
+
+export function dialogoTipoCuenta(tipoActual = null, { alGuardar } = {}) {
+  const id = uid('tipo-cuenta');
+  const enUso = tipoActual && estado.datos.cuentas.some((c) => c.tipo_id === tipoActual.id);
+  const nombre = h('input', {
+    type: 'text', id: `${id}-nombre`, name: 'nombre', maxlength: 40, required: true,
+    autocomplete: 'off', value: tipoActual?.nombre ?? '',
+  });
+  nombre.addEventListener('input', () => limpiarError(nombre.closest('.campo')));
+  const base = opcionesSelect(
+    h('select', { id: `${id}-base`, name: 'base', disabled: !!enUso }),
+    Object.entries(COMPORTAMIENTOS).map(([valor, texto]) => ({ valor, texto })),
+    tipoActual?.base ?? 'banco',
+  );
+  const leer = () => JSON.stringify([nombre.value, base.value]);
+  const original = leer();
+  const cuerpo = h('div', { class: 'dialogo-campos' },
+    campo({
+      etiqueta: 'Nombre del tipo', id: `${id}-nombre`, control: nombre, campo: 'nombre',
+      ayuda: 'Por ejemplo: Ahorros, Bolsillo, CDT, Billetera o Fondo.',
+    }),
+    campo({
+      etiqueta: 'Cómo funciona', id: `${id}-base`, control: base, campo: 'base',
+      ayuda: enUso
+        ? 'No se puede cambiar porque ya hay cuentas usando este tipo. Sí puede cambiarle el nombre.'
+        : 'Define si suma al dinero disponible, efectivo, deuda de tarjeta o reserva aparte.',
+    }));
+  const guardar = h('button', { type: 'submit', class: 'boton primario' }, tipoActual ? 'Guardar cambios' : 'Agregar tipo');
+  const dlg = abrirDialogo({
+    titulo: tipoActual ? `Editar «${tipoActual.nombre}»` : 'Nuevo tipo de cuenta',
+    angosto: true, cuerpo, pie: [guardar],
+    sucio: () => leer() !== original,
+    alEnviar: async () => {
+      limpiarErrores(cuerpo);
+      const datos = { nombre: nombre.value.trim(), base: base.value };
+      if (!datos.nombre) {
+        mostrarError(nombre.closest('.campo'), 'Escriba el nombre del tipo.');
+        nombre.focus();
+        return;
+      }
+      guardar.setAttribute('aria-disabled', 'true');
+      try {
+        const r = tipoActual
+          ? await api('PUT', `tipos_cuenta/${tipoActual.id}`, datos)
+          : await api('POST', 'tipos_cuenta', datos);
+        dlg.cerrar();
+        avisar(tipoActual ? 'Tipo de cuenta actualizado.' : `Se agregó el tipo «${datos.nombre}».`);
+        alGuardar?.(r.id);
+      } catch (e) {
+        errorEn(cuerpo, e);
+      } finally {
+        guardar.removeAttribute('aria-disabled');
+      }
+    },
+  });
+}
+
+export function dialogoGestionarTipos({ alElegir } = {}) {
+  const lista = h('div');
+  const pintar = () => {
+    const d = estado.datos;
+    const tipos = d.tipos_cuenta ?? [];
+    if (!tipos.length) {
+      vaciar(lista, h('p', { class: 'vacio' }, 'No hay tipos de cuenta.'));
+      return;
+    }
+    vaciar(lista, h('ul', { class: 'lista-ajustes' }, tipos.map((t) => {
+      const usos = d.cuentas.filter((c) => c.tipo_id === t.id).length;
+      const textoUsos = usos === 0 ? 'Sin cuentas' : usos === 1 ? '1 cuenta' : `${usos} cuentas`;
+      return h('li', null,
+        h('div', null,
+          h('p', { class: 'nombre' }, t.nombre),
+          h('p', { class: 'ayuda' }, `${COMPORTAMIENTOS[t.base] ?? t.base} · ${textoUsos}`)),
+        h('div', { class: 'acciones' },
+          h('button', {
+            type: 'button', class: 'boton pequeno', dataset: { foco: `tipo-cuenta-${t.id}` },
+            onclick: () => dialogoTipoCuenta(t),
+          }, icono('editar', { tam: 16 }), 'Editar'),
+          h('button', {
+            type: 'button', class: 'boton pequeno sutil',
+            onclick: async () => {
+              const ok = await confirmar({
+                titulo: `¿Borrar el tipo «${t.nombre}»?`,
+                mensaje: 'Solo se puede borrar si ninguna cuenta lo está usando.',
+                aceptar: 'Borrar', peligro: true,
+              });
+              if (!ok) return;
+              try {
+                await api('DELETE', `tipos_cuenta/${t.id}`);
+                avisar('Tipo de cuenta borrado.');
+              } catch (e) {
+                avisar(e.message, { tipo: 'error' });
+              }
+            },
+          }, 'Borrar')));
+    })));
+  };
+  pintar();
+  const desuscribir = alCambiar(pintar);
+  const nuevo = h('button', {
+    type: 'button', class: 'boton primario',
+    onclick: () => dialogoTipoCuenta(null, { alGuardar: (nuevoId) => alElegir?.(nuevoId) }),
+  }, icono('mas', { tam: 18 }), 'Nuevo tipo');
+  let dlg;
+  const cerrar = h('button', { type: 'button', class: 'boton', onclick: () => dlg.cerrar() }, 'Cerrar');
+  dlg = abrirDialogo({
+    titulo: 'Tipos de cuenta',
+    formulario: false,
+    cuerpo: [
+      h('p', { class: 'ayuda' }, 'Cree, renombre o borre tipos de cuenta para organizarlos a su manera (por ejemplo: Ahorros, Bolsillo, CDT).'),
+      lista,
+    ],
+    pie: [cerrar, nuevo],
+    alCerrar: () => desuscribir(),
+  });
+}
+
 // --------------------------------------------------------------- cuentas
 
 export function dialogoCuenta(cuenta = null) {
   const id = uid('cuenta');
   const d = estado.datos;
   const tieneMovs = cuenta && d.movimientos.some((m) => m.cuenta_id === cuenta.id || m.destino_id === cuenta.id);
-  const nombre = h('input', { type: 'text', id: `${id}-nombre`, maxlength: 60, autocomplete: 'off', value: cuenta?.nombre ?? '' });
-  const tipo = opcionesSelect(h('select', { id: `${id}-tipo`, disabled: !!tieneMovs }),
-    Object.entries(TIPO_CUENTA).map(([valor, texto]) => ({ valor, texto })), cuenta?.tipo ?? 'banco');
-  const inicio = h('input', { type: 'date', id: `${id}-inicio`, value: cuenta?.inicio ?? L.hoyISO(), min: '2000-01-01', max: '2100-12-31' });
-  const esCredito = () => tipo.value === 'credito';
+  const nombre = h('input', {
+    type: 'text', id: `${id}-nombre`, name: 'nombre', maxlength: 60, required: true,
+    autocomplete: 'off', value: cuenta?.nombre ?? '',
+  });
+  nombre.addEventListener('input', () => limpiarError(nombre.closest('.campo')));
+  const tipo = h('select', { id: `${id}-tipo`, name: 'tipo_id' });
+  const tipoSeleccionado = () => estado.idx.tipos_cuenta.get(Number(tipo.value)) ?? null;
+  const baseSeleccionada = () => tipoSeleccionado()?.base ?? cuenta?.tipo ?? 'banco';
+  const esCredito = () => baseSeleccionada() === 'credito';
+  const inicio = h('input', { type: 'date', id: `${id}-inicio`, name: 'inicio', value: cuenta?.inicio ?? L.hoyISO(), min: '2000-01-01', max: '2100-12-31' });
   const valorInicial = cuenta?.saldo_inicial == null ? null : cuenta.tipo === 'credito' ? -cuenta.saldo_inicial : cuenta.saldo_inicial;
   const saldoCaja = campoMonto({ id: `${id}-saldo`, valor: valorInicial, negativo: true });
   const saldo = saldoCaja.querySelector('input');
@@ -41,11 +169,11 @@ export function dialogoCuenta(cuenta = null) {
   const ayudaSaldo = h('p', { class: 'ayuda', id: `${id}-saldo-ayuda` });
   saldo.setAttribute('aria-describedby', ayudaSaldo.id);
   const cupoCaja = campoMonto({ id: `${id}-cupo`, valor: cuenta?.cupo ?? null });
-  const corte = h('input', { type: 'number', id: `${id}-corte`, min: 1, max: 31, step: 1, inputmode: 'numeric', value: cuenta?.dia_corte ?? 25 });
-  const pago = h('input', { type: 'number', id: `${id}-pago`, min: 1, max: 31, step: 1, inputmode: 'numeric', value: cuenta?.dia_pago ?? 14 });
-  const nota = h('textarea', { id: `${id}-nota`, maxlength: 300, rows: 2 });
+  const corte = h('input', { type: 'number', id: `${id}-corte`, name: 'dia_corte', min: 1, max: 31, step: 1, inputmode: 'numeric', value: cuenta?.dia_corte ?? 15 });
+  const pago = h('input', { type: 'number', id: `${id}-pago`, name: 'dia_pago', min: 1, max: 31, step: 1, inputmode: 'numeric', value: cuenta?.dia_pago ?? 5 });
+  const nota = h('textarea', { id: `${id}-nota`, name: 'nota', maxlength: 300, rows: 2 });
   nota.value = cuenta?.nota ?? '';
-  const archivada = h('input', { type: 'checkbox', id: `${id}-archivada`, checked: !!cuenta?.archivada });
+  const archivada = h('input', { type: 'checkbox', id: `${id}-archivada`, name: 'archivada', checked: !!cuenta?.archivada });
   const credito = h('div', { class: 'form-fila' },
     campo({ etiqueta: 'Cupo', id: `${id}-cupo`, control: cupoCaja, campo: 'cupo', opcional: true }),
     campo({ etiqueta: 'Día de corte', id: `${id}-corte`, control: corte, campo: 'dia_corte' }),
@@ -57,19 +185,48 @@ export function dialogoCuenta(cuenta = null) {
       ? 'Lo que debía en la tarjeta ese día. Déjelo vacío si aún no lo sabe: se puede poner en el Cierre del día.'
       : 'Lo que había en la cuenta al empezar ese día. Déjelo vacío si aún no lo sabe: se puede poner en el Cierre del día.';
   };
+  const llenarTipos = (preferido = null) => {
+    const tipos = estado.datos.tipos_cuenta ?? [];
+    const disponible = (t) => !tieneMovs || t.base === cuenta.tipo;
+    let elegido = preferido != null ? tipos.find((t) => t.id === Number(preferido) && disponible(t)) : null;
+    if (!elegido && cuenta?.tipo_id != null) elegido = tipos.find((t) => t.id === cuenta.tipo_id && disponible(t));
+    if (!elegido && cuenta?.tipo) elegido = tipos.find((t) => t.base === cuenta.tipo && disponible(t));
+    if (!elegido) elegido = tipos.find(disponible) ?? tipos[0] ?? null;
+    tipo.replaceChildren(...tipos.map((t) => h('option', {
+      value: String(t.id),
+      selected: elegido ? t.id === elegido.id : false,
+      disabled: !disponible(t),
+    }, t.nombre)));
+    ajustarTipo();
+  };
+  llenarTipos(cuenta?.tipo_id ?? null);
   tipo.addEventListener('change', ajustarTipo);
-  ajustarTipo();
+  const desuscribir = alCambiar(() => llenarTipos(Number(tipo.value)));
+  const botonesTipo = h('div', { class: 'acciones-campo' },
+    h('button', {
+      type: 'button', class: 'boton pequeno',
+      onclick: () => dialogoTipoCuenta(null, { alGuardar: (nuevoId) => llenarTipos(nuevoId) }),
+    }, icono('mas', { tam: 16 }), 'Nuevo tipo'),
+    h('button', {
+      type: 'button', class: 'boton pequeno sutil',
+      onclick: () => dialogoGestionarTipos({ alElegir: (nuevoId) => llenarTipos(nuevoId) }),
+    }, icono('ajustes', { tam: 16 }), 'Gestionar tipos'));
   const leer = () => JSON.stringify([nombre.value, tipo.value, inicio.value, saldo.value, cupoCaja.querySelector('input').value, corte.value, pago.value, nota.value, archivada.checked]);
   const original = leer();
   const cuerpo = h('div', { class: 'dialogo-campos' },
     campo({ etiqueta: 'Nombre', id: `${id}-nombre`, control: nombre, campo: 'nombre' }),
     h('div', { class: 'form-fila' },
-      campo({ etiqueta: 'Tipo', id: `${id}-tipo`, control: tipo, campo: 'tipo', ayuda: tieneMovs ? 'No se puede cambiar porque ya tiene movimientos.' : null }),
+      h('div', { class: 'campo', dataset: { campo: 'tipo_id' } },
+        h('label', { for: `${id}-tipo` }, 'Tipo'),
+        tipo,
+        botonesTipo,
+        tieneMovs ? h('p', { class: 'ayuda', id: `${id}-tipo-ayuda` }, 'Solo puede cambiar a tipos con el mismo funcionamiento porque ya tiene movimientos.') : null),
       campo({ etiqueta: 'Lleva la cuenta desde', id: `${id}-inicio`, control: inicio, campo: 'inicio' })),
     h('div', { class: 'campo', dataset: { campo: 'saldo_inicial' } }, etiquetaSaldo, saldoCaja, ayudaSaldo),
     credito,
     campo({ etiqueta: 'Nota', id: `${id}-nota`, control: nota, opcional: true }),
     cuenta ? h('label', { class: 'check', for: `${id}-archivada` }, archivada, 'Archivar (deja de aparecer para elegir; su historial se conserva)') : null);
+  if (tieneMovs) tipo.setAttribute('aria-describedby', `${id}-tipo-ayuda`);
   const guardar = h('button', { type: 'submit', class: 'boton primario' }, cuenta ? 'Guardar cambios' : 'Agregar cuenta');
   const borrar = cuenta ? h('button', {
     type: 'button', class: 'boton peligro',
@@ -88,11 +245,16 @@ export function dialogoCuenta(cuenta = null) {
   const dlg = abrirDialogo({
     titulo: cuenta ? `Editar ${cuenta.nombre}` : 'Agregar cuenta', cuerpo, pie: [guardar], izquierda: borrar ? [borrar] : null,
     sucio: () => leer() !== original,
+    alCerrar: () => desuscribir(),
     alEnviar: async () => {
       limpiarErrores(cuerpo);
+      const tSel = tipoSeleccionado();
       const v = leerMonto(saldo);
       const datos = {
-        nombre: nombre.value.trim(), tipo: tipo.value, inicio: inicio.value,
+        nombre: nombre.value.trim(),
+        tipo_id: tSel?.id ?? null,
+        tipo: tSel?.base ?? cuenta?.tipo ?? 'banco',
+        inicio: inicio.value,
         saldo_inicial: v == null ? null : esCredito() ? -v : v,
         cupo: esCredito() ? leerMonto(cupoCaja.querySelector('input')) : null,
         dia_corte: esCredito() ? Number(corte.value) || null : null,
@@ -263,7 +425,7 @@ function listaCuentas() {
     h('div', null,
       h('p', { class: 'nombre' }, c.nombre, c.archivada ? h('span', { class: 'insignia' }, ' Archivada') : null),
       h('p', { class: 'ayuda' }, [
-        TIPO_CUENTA[c.tipo],
+        nombreTipoCuenta(c),
         `desde el ${L.fechaCorta(c.inicio, { anio: true })}`,
         c.saldo_inicial == null ? 'sin saldo de partida' : c.tipo === 'credito' ? `deuda de partida ${L.pesos(-c.saldo_inicial)}` : `saldo de partida ${L.pesos(c.saldo_inicial)}`,
         c.tipo === 'credito' ? `corte día ${c.dia_corte}, pago día ${c.dia_pago}${c.cupo ? `, cupo ${L.pesos(c.cupo)}` : ''}` : null,
@@ -488,7 +650,9 @@ export default {
       seccion('cuentas', 'Cuentas',
         h('p', { class: 'ayuda' }, 'Cada cuenta se lleva desde su fecha de inicio. El saldo de partida se puede poner aquí o en el Cierre del día.'),
         listaCuentas(),
-        h('p', { class: 'seccion' }, h('button', { type: 'button', class: 'boton', onclick: () => dialogoCuenta() }, icono('mas', { tam: 18 }), 'Agregar cuenta'))),
+        h('div', { class: 'acciones-campo seccion' },
+          h('button', { type: 'button', class: 'boton', onclick: () => dialogoCuenta() }, icono('mas', { tam: 18 }), 'Agregar cuenta'),
+          h('button', { type: 'button', class: 'boton sutil', onclick: () => dialogoGestionarTipos() }, icono('ajustes', { tam: 18 }), 'Gestionar tipos'))),
       seccion('categorias', 'Categorías',
         h('h3', null, 'De gasto'), listaCategorias('gasto'),
         h('p', null, h('button', { type: 'button', class: 'boton', onclick: () => dialogoCategoria(null, 'gasto') }, icono('mas', { tam: 18 }), 'Nueva categoría de gasto')),

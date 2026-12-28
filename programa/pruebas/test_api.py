@@ -125,8 +125,10 @@ class PruebasServidor(unittest.TestCase):
         estado, r, d = self.pedir('GET', '/api/datos')
         self.assertEqual(estado, 200)
         self.assertEqual(r.getheader('Cache-Control'), 'no-store')
-        for clave in ('cuentas', 'categorias', 'subcategorias', 'personas', 'movimientos', 'cierres', 'fijos'):
+        for clave in ('tipos_cuenta', 'cuentas', 'categorias', 'subcategorias', 'personas', 'movimientos', 'cierres', 'fijos'):
             self.assertIn(clave, d)
+        tipos = {t['nombre'] for t in d['tipos_cuenta']}
+        self.assertTrue({'Banco o billetera digital', 'Ahorros', 'Efectivo', 'Tarjeta de crédito', 'Inversión'} <= tipos, tipos)
         nombres = {c['nombre'] for c in d['cuentas']}
         self.assertTrue({'Cuenta bancaria', 'Billetera digital', 'Efectivo', 'Tarjeta de crédito', 'Inversión'} <= nombres, nombres)
         self.assertEqual(self.datos['movimientos'], [])
@@ -429,6 +431,71 @@ class PruebasServidor(unittest.TestCase):
         roto['datos']['movimientos'][0]['cuenta_id'] = 999999
         self.error('POST', '/api/importar', roto)
         self.assertEqual(self.contar_movimientos(), antes)
+
+    def test_tipos_de_cuenta_personalizados_y_migracion_v1(self):
+        # Crear tipo personalizado y evitar duplicados (sin importar mayúsculas).
+        estado, _, r = self.pedir('POST', '/api/tipos_cuenta', {'nombre': 'Bolsillo', 'base': 'banco'})
+        self.assertEqual(estado, 200, r)
+        tid = r['id']
+        self.error('POST', '/api/tipos_cuenta', {'nombre': 'bolsillo', 'base': 'banco'}, estado_esperado=409, campo='nombre')
+
+        # Crear cuenta con ese tipo personalizado.
+        estado, _, rc = self.pedir('POST', '/api/cuentas', {
+            'nombre': 'Ahorro viaje', 'tipo_id': tid, 'inicio': HOY, 'saldo_inicial': 50000,
+        })
+        self.assertEqual(estado, 200, rc)
+        cid = rc['id']
+        cuenta = next(c for c in rc['datos']['cuentas'] if c['id'] == cid)
+        self.assertEqual((cuenta['tipo'], cuenta['tipo_id']), ('banco', tid))
+
+        # Un tipo en uso se puede renombrar, pero no cambiar su comportamiento ni borrarse.
+        estado, _, r2 = self.pedir('PUT', f'/api/tipos_cuenta/{tid}', {'nombre': 'Bolsillo meta'})
+        self.assertEqual(estado, 200, r2)
+        self.error('PUT', f'/api/tipos_cuenta/{tid}', {'base': 'inversion'}, campo='base')
+        self.assertEqual(self.pedir('DELETE', f'/api/tipos_cuenta/{tid}')[0], 409)
+
+        # Una cuenta con movimientos puede pasar a otro tipo con la misma base (ej. Ahorros), pero no a crédito.
+        mov_r = self.crear(self.gasto(cuenta_id=cid, detalle='Retiro viaje'))
+        ahorros_id = next(t['id'] for t in r2['datos']['tipos_cuenta'] if t['nombre'] == 'Ahorros')
+        credito_id = next(t['id'] for t in r2['datos']['tipos_cuenta'] if t['base'] == 'credito')
+        estado, _, r3 = self.pedir('PUT', f'/api/cuentas/{cid}', {'tipo_id': ahorros_id})
+        self.assertEqual(estado, 200, r3)
+        self.error('PUT', f'/api/cuentas/{cid}', {'tipo_id': credito_id}, campo='tipo')
+
+        # Ahora que Bolsillo meta no tiene cuentas, se puede borrar.
+        self.assertEqual(self.pedir('DELETE', f'/api/tipos_cuenta/{tid}')[0], 200)
+        self.pedir('DELETE', f"/api/movimientos/{mov_r['id']}")
+        self.pedir('DELETE', f'/api/cuentas/{cid}')
+
+        # Migración automática de una base SQLite v1 (sin tabla tipos_cuenta ni columna tipo_id).
+        import sys
+        if str(PROGRAMA) not in sys.path:
+            sys.path.insert(0, str(PROGRAMA))
+        import bd
+        ruta_v1 = self.raiz / 'migrar_v1.db'
+        con = sqlite3.connect(str(ruta_v1))
+        try:
+            con.executescript("""
+                CREATE TABLE cuentas (
+                    id INTEGER PRIMARY KEY, nombre TEXT NOT NULL,
+                    tipo TEXT NOT NULL CHECK (tipo IN ('banco', 'efectivo', 'credito', 'inversion')),
+                    inicio TEXT NOT NULL, saldo_inicial INTEGER, cupo INTEGER, dia_corte INTEGER,
+                    dia_pago INTEGER, nota TEXT NOT NULL DEFAULT '', orden INTEGER NOT NULL DEFAULT 0,
+                    archivada INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT INTO cuentas (id, nombre, tipo, inicio) VALUES (1, 'Mi banco', 'banco', '2026-12-01');
+                PRAGMA user_version = 1;
+            """)
+            con.commit()
+        finally:
+            con.close()
+        base_v2 = bd.Base(ruta_v1)
+        try:
+            d = base_v2.datos()
+            self.assertEqual(len(d['tipos_cuenta']), 5)
+            self.assertIsNotNone(d['cuentas'][0]['tipo_id'])
+        finally:
+            base_v2.cerrar()
 
 
 if __name__ == '__main__':

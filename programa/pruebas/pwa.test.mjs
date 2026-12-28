@@ -100,6 +100,53 @@ test('almacen PWA garantiza lote todo-o-nada e importar/exportar JSON', async ()
   assert.equal(restaurado.datos.personas[0].nombre, 'Ana');
 });
 
+test('almacen PWA permite gestionar tipos de cuenta y migra estados v1', async () => {
+  // Simula un teléfono que ya tenía datos en versión 1 (sin tipos_cuenta ni tipo_id).
+  let guardadoV1 = {
+    versionEsquema: 1,
+    sigId: { cuentas: 2, categorias: 1, subcategorias: 1, personas: 1, fijos: 1, movimientos: 1, cierres: 1, extractos: 1 },
+    datos: {
+      cuentas: [{ id: 1, nombre: 'Mi cuenta', tipo: 'banco', inicio: '2026-12-01', saldo_inicial: 10000, cupo: null, dia_corte: null, dia_pago: null, nota: '', orden: 1, archivada: false }],
+      categorias: [{ id: 1, nombre: 'Otros', tipo: 'gasto', clave: 'otros', orden: 1, archivada: false }],
+      subcategorias: [], personas: [], fijos: [], movimientos: [], cierres: [], extractos: [],
+      config: { tope_gasto: null, meta_ahorro: null, apariencia: null },
+    },
+  };
+  const persistencia = {
+    async cargar() { return structuredClone(guardadoV1); },
+    async guardar(v) { guardadoV1 = structuredClone(v); },
+  };
+  const alm = new Almacen(persistencia, () => '2026-12-28');
+  const d0 = await alm.atender('GET', 'datos');
+  assert.equal(d0.tipos_cuenta.length, 5);
+  assert.ok(d0.tipos_cuenta.some((t) => t.nombre === 'Ahorros' && t.base === 'banco'));
+  assert.ok(d0.cuentas[0].tipo_id != null);
+
+  // Crear, renombrar, usar en cuenta y borrar tipo personalizado.
+  const rTipo = await alm.atender('POST', 'tipos_cuenta', { nombre: 'CDT', base: 'inversion' });
+  const cdtId = rTipo.id;
+  await assert.rejects(
+    () => alm.atender('POST', 'tipos_cuenta', { nombre: 'cdt', base: 'inversion' }),
+    (e) => e instanceof ErrorLocal && e.estado === 409,
+  );
+  const rCuenta = await alm.atender('POST', 'cuentas', { nombre: 'CDT 90 días', tipo_id: cdtId, inicio: '2026-12-28' });
+  const cdtCuenta = rCuenta.datos.cuentas.find((c) => c.id === rCuenta.id);
+  assert.equal(cdtCuenta.tipo, 'inversion');
+  assert.equal(cdtCuenta.tipo_id, cdtId);
+
+  // En uso: se puede renombrar, no cambiar comportamiento ni borrar.
+  await alm.atender('PUT', `tipos_cuenta/${cdtId}`, { nombre: 'CDT / Plazo fijo' });
+  await assert.rejects(() => alm.atender('PUT', `tipos_cuenta/${cdtId}`, { base: 'banco' }), (e) => e instanceof ErrorLocal && e.campo === 'base');
+  await assert.rejects(() => alm.atender('DELETE', `tipos_cuenta/${cdtId}`), (e) => e instanceof ErrorLocal && e.estado === 409);
+
+  // Al cambiar la cuenta a Inversión, el tipo libre ya se puede borrar.
+  const invId = d0.tipos_cuenta.find((t) => t.nombre === 'Inversión').id;
+  await alm.atender('PUT', `cuentas/${rCuenta.id}`, { tipo_id: invId });
+  await alm.atender('DELETE', `tipos_cuenta/${cdtId}`);
+  const dFinal = await alm.atender('GET', 'datos');
+  assert.ok(!dFinal.tipos_cuenta.some((t) => t.id === cdtId));
+});
+
 test('xlsx.js genera un archivo Excel válido y seguro contra inyección de fórmulas', () => {
   const bytes = crearXlsx([{
     nombre: 'Movimientos',

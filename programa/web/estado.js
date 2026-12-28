@@ -24,6 +24,7 @@ export function alCambiar(fn) {
 function fijar(datos) {
   estado.datos = datos;
   estado.idx = {
+    tipos_cuenta: indexar(datos.tipos_cuenta ?? []),
     cuentas: indexar(datos.cuentas),
     categorias: indexar(datos.categorias),
     subcategorias: indexar(datos.subcategorias),
@@ -144,8 +145,19 @@ export function construirRespaldo(datos = estado.datos) {
   };
 }
 
+export const TIPO_CUENTA_BASE = {
+  banco: 'Cuenta disponible',
+  efectivo: 'Efectivo',
+  credito: 'Tarjeta de crédito',
+  inversion: 'Inversión / reserva',
+};
+
 // Nombres para mostrar.
 export const nombreCuenta = (id) => estado.idx.cuentas.get(id)?.nombre ?? '';
+export const nombreTipoCuenta = (cuenta) => {
+  if (!cuenta) return '';
+  return estado.idx?.tipos_cuenta?.get(cuenta.tipo_id)?.nombre ?? TIPO_CUENTA_BASE[cuenta.tipo] ?? cuenta.tipo ?? '';
+};
 export const nombreCategoria = (id) => estado.idx.categorias.get(id)?.nombre ?? '';
 export const nombreSub = (id) => estado.idx.subcategorias.get(id)?.nombre ?? '';
 export const nombrePersona = (id) => estado.idx.personas.get(id)?.nombre ?? '';

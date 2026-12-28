@@ -1,13 +1,12 @@
 // Inicio: cifras del mes, metas, saldos, gastos por categoría y por día.
 import { h, svg, icono, vaciar, anunciar, uid } from '../ui.js';
-import { estado, nombreCategoria, nombreSub, nombrePersona } from '../estado.js';
+import { estado, nombreTipoCuenta, nombreCategoria, nombreSub, nombrePersona } from '../estado.js';
 import { filaMovimiento } from '../formulario.js';
 import { reemplazarConsulta } from '../ruta.js';
 import * as L from '../logica.js';
 
 const porcentaje = new Intl.NumberFormat('es-CO', { style: 'percent', maximumFractionDigits: 0 });
 const mayuscula = (t) => (t ? `${t[0].toUpperCase()}${t.slice(1)}` : t);
-const TIPO_CUENTA = { banco: 'Banco', efectivo: 'Efectivo', credito: 'Tarjeta de crédito', inversion: 'Inversión' };
 
 function kpi(titulo, valor, nota) {
   return h('div', { class: 'kpi' },
@@ -335,7 +334,7 @@ export default {
         kpi(`Ingresos ${sufijo}`, L.pesos(r.ingresos), r.ingresosPorCategoria.length
           ? r.ingresosPorCategoria.slice(0, 2).map((x) => `${nombreCategoria(x.categoria_id)} ${L.pesos(x.total)}`).join(' · ') : 'Sin ingresos registrados'),
         kpi(`Ahorro ${sufijo}`, L.pesos(r.ahorro, { signo: true }), 'Ingresos menos gastos'),
-        kpi('Disponible hoy', L.pesos(tot.disponible), 'Bancos y efectivo'),
+        kpi('Disponible hoy', L.pesos(tot.disponible), 'Cuentas disponibles y efectivo'),
         kpi('Efectivo', L.pesos(tot.efectivo), 'Lo que tiene en la mano'),
         kpi('Me deben', L.pesos(per.meDeben), deudores.length
           ? `${deudores.length} ${deudores.length === 1 ? 'persona' : 'personas'}${per.debo ? ` · Usted debe ${L.pesos(per.debo)}` : ''}`
@@ -384,7 +383,7 @@ export default {
         if (c.saldo_inicial == null && c.tipo !== 'inversion') valor = h('a', { href: '#/cierre' }, 'Falta el saldo de partida');
         else if (c.tipo === 'credito') valor = `Debe ${L.pesos(L.deudaDe(s))}`;
         else valor = L.pesos(s);
-        return h('tr', null, h('td', null, c.nombre, h('span', { class: 'tipo' }, TIPO_CUENTA[c.tipo])), h('td', { class: 'monto' }, valor));
+        return h('tr', null, h('td', null, c.nombre, h('span', { class: 'tipo' }, nombreTipoCuenta(c))), h('td', { class: 'monto' }, valor));
       });
 
       const diario = graficoDiario(r, hoy);
@@ -401,7 +400,7 @@ export default {
           h('section', { class: 'tarjeta', 'aria-labelledby': 'cuentas-titulo' },
             h('div', { class: 'tarjeta-cabeza' }, h('h2', { id: 'cuentas-titulo' }, 'Saldos de hoy'), h('a', { href: '#/cierre' }, 'Cierre del día')),
             h('table', { class: 'cuentas-tabla' }, h('tbody', null, filasCuentas,
-              h('tr', { class: 'total' }, h('td', null, 'Disponible (bancos y efectivo)'), h('td', { class: 'monto' }, L.pesos(tot.disponible))))))),
+              h('tr', { class: 'total' }, h('td', null, 'Disponible (cuentas y efectivo)'), h('td', { class: 'monto' }, L.pesos(tot.disponible))))))),
         h('section', { class: 'tarjeta seccion', 'aria-labelledby': 'categorias-titulo' },
           h('div', { class: 'tarjeta-cabeza' }, h('h2', { id: 'categorias-titulo' }, `Gastos por categoría · ${mayuscula(nombreDelMes)}`),
             h('span', { class: 'suave' }, `Total ${L.pesos(r.gastos)}`)),
