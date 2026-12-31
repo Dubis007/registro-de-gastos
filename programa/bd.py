@@ -181,7 +181,12 @@ CATEGORIAS_INICIALES = [
 
 FIJOS_INICIALES = []
 
-CLAVES_CONFIG = ('tope_gasto', 'meta_ahorro', 'apariencia')
+CLAVES_CONFIG = ('tope_gasto', 'meta_ahorro', 'apariencia', 'inicio')
+TARJETAS_INICIO = ('gastos', 'ingresos', 'ahorro', 'disponible', 'efectivo', 'me_deben', 'deuda_tarjetas', 'invertido')
+SECCIONES_INICIO = ('alertas', 'metas', 'saldos', 'ultimos', 'personas')
+ENFOQUES_INICIO = ('todo', 'gastos', 'ingresos', 'inversiones')
+PROFUNDIDAD_FLUJO = ('oculto', 'normal', 'profundo')
+PROFUNDIDAD_INVERSION = ('normal', 'profundo')
 
 _FECHA_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 
@@ -377,8 +382,14 @@ class Base:
                 apariencia = json.loads(config['apariencia'])
             except ValueError:
                 apariencia = None
+        inicio = None
+        if config.get('inicio'):
+            try:
+                inicio = json.loads(config['inicio'])
+            except ValueError:
+                inicio = None
         return {'tope_gasto': entero('tope_gasto'), 'meta_ahorro': entero('meta_ahorro'),
-                'apariencia': apariencia}
+                'apariencia': apariencia, 'inicio': inicio}
 
     # --------------------------------------------------------- referencias
 
@@ -761,6 +772,42 @@ class Base:
 
     # --------------------------------------------------------------- ajustes
 
+    def _validar_lista_clave(self, valor, validas, campo):
+        if not isinstance(valor, list):
+            raise ErrorDatos('La preferencia de inicio no es válida.', campo)
+        salida = []
+        vistos = set()
+        for item in valor:
+            if not isinstance(item, str) or item not in validas:
+                raise ErrorDatos('La preferencia de inicio no es válida.', campo)
+            if item not in vistos:
+                vistos.add(item)
+                salida.append(item)
+        return salida
+
+    def _validar_inicio(self, valor):
+        _objeto(valor)
+        enfoque = valor.get('enfoque', 'todo')
+        if enfoque not in ENFOQUES_INICIO:
+            raise ErrorDatos('El enfoque de inicio no es válido.', 'inicio')
+        pg = valor.get('profundidad_gastos', 'normal')
+        pi = valor.get('profundidad_ingresos', 'oculto')
+        pinv = valor.get('profundidad_inversiones', 'normal')
+        if pg not in PROFUNDIDAD_FLUJO or pi not in PROFUNDIDAD_FLUJO or pinv not in PROFUNDIDAD_INVERSION:
+            raise ErrorDatos('La profundidad de inicio no es válida.', 'inicio')
+        tarjetas = (list(TARJETAS_INICIO) if 'tarjetas' not in valor
+                    else self._validar_lista_clave(valor['tarjetas'], TARJETAS_INICIO, 'inicio'))
+        secciones = (list(SECCIONES_INICIO) if 'secciones' not in valor
+                     else self._validar_lista_clave(valor['secciones'], SECCIONES_INICIO, 'inicio'))
+        return {
+            'enfoque': enfoque,
+            'tarjetas': tarjetas,
+            'secciones': secciones,
+            'profundidad_gastos': pg,
+            'profundidad_ingresos': pi,
+            'profundidad_inversiones': pinv,
+        }
+
     def _guardar_config_en(self, c, d):
         _objeto(d)
         for clave, valor in d.items():
@@ -769,7 +816,7 @@ class Base:
             if clave in ('tope_gasto', 'meta_ahorro'):
                 v = _entero(valor, clave, 0, MAX_MONTO, nulo=True)
                 texto = '' if v is None else str(v)
-            else:
+            elif clave == 'apariencia':
                 if valor is None:
                     c.execute('DELETE FROM config WHERE clave = ?', (clave,))
                     continue
@@ -781,6 +828,11 @@ class Base:
                         raise ErrorDatos('El ajuste de apariencia no es válido.', clave)
                     ap[k] = round(float(x), 3)
                 texto = json.dumps(ap)
+            else:
+                if valor is None:
+                    c.execute('DELETE FROM config WHERE clave = ?', (clave,))
+                    continue
+                texto = json.dumps(self._validar_inicio(valor))
             c.execute('INSERT INTO config (clave, valor) VALUES (?, ?)'
                       ' ON CONFLICT (clave) DO UPDATE SET valor = excluded.valor', (clave, texto))
 

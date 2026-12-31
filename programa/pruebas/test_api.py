@@ -331,6 +331,25 @@ class PruebasServidor(unittest.TestCase):
         self.error('PUT', '/api/config', {'apariencia': {'claridad': 2, 'intensidad': 0.5}}, campo='apariencia')
         self.error('PUT', '/api/config', {'tope_gasto': -1}, campo='tope_gasto')
 
+        # Preferencias personalizables de Inicio.
+        pref = {
+            'enfoque': 'ingresos',
+            'tarjetas': ['ingresos', 'invertido'],
+            'secciones': ['saldos'],
+            'profundidad_gastos': 'oculto',
+            'profundidad_ingresos': 'profundo',
+            'profundidad_inversiones': 'profundo',
+        }
+        estado, _, r = self.pedir('PUT', '/api/config', {'inicio': pref})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(r['datos']['config']['inicio'], pref)
+        self.error('PUT', '/api/config', {'inicio': {'enfoque': 'otra'}}, campo='inicio')
+        self.error('PUT', '/api/config', {'inicio': {'tarjetas': ['invalida']}}, campo='inicio')
+        self.error('PUT', '/api/config', {'inicio': {'profundidad_ingresos': 'extrema'}}, campo='inicio')
+        estado, _, r = self.pedir('PUT', '/api/config', {'inicio': None})
+        self.assertEqual(estado, 200, r)
+        self.assertIsNone(r['datos']['config']['inicio'])
+
     def test_categorias_del_programa_no_se_borran(self):
         otros = next(c for c in self.datos['categorias'] if c['clave'] == 'otros' and c['tipo'] == 'gasto')
         self.assertEqual(self.pedir('DELETE', f"/api/categorias/{otros['id']}")[0], 409)

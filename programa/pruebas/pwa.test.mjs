@@ -147,6 +147,29 @@ test('almacen PWA permite gestionar tipos de cuenta y migra estados v1', async (
   assert.ok(!dFinal.tipos_cuenta.some((t) => t.id === cdtId));
 });
 
+test('almacen PWA guarda, valida y restaura preferencias de Inicio', async () => {
+  const alm = new Almacen(crearMemoria(), () => '2026-12-31');
+  const pref = {
+    enfoque: 'inversiones',
+    tarjetas: ['invertido', 'disponible'],
+    secciones: ['saldos'],
+    profundidad_gastos: 'oculto',
+    profundidad_ingresos: 'profundo',
+    profundidad_inversiones: 'profundo',
+  };
+  const r = await alm.atender('PUT', 'config', { inicio: pref });
+  assert.deepEqual(r.datos.config.inicio, pref);
+  await assert.rejects(() => alm.atender('PUT', 'config', { inicio: { enfoque: 'malo' } }), ErrorLocal);
+  await assert.rejects(() => alm.atender('PUT', 'config', { inicio: { tarjetas: ['no_existe'] } }), ErrorLocal);
+
+  // Sobrevive a exportación/importación JSON.
+  const copia = { formato: APP, version: 1, exportado: '2026-12-31T17:00:00Z', datos: r.datos };
+  await alm.atender('PUT', 'config', { inicio: null });
+  assert.equal((await alm.atender('GET', 'datos')).config.inicio, null);
+  const rest = await alm.atender('POST', 'importar', copia);
+  assert.deepEqual(rest.datos.config.inicio, pref);
+});
+
 test('xlsx.js genera un archivo Excel válido y seguro contra inyección de fórmulas', () => {
   const bytes = crearXlsx([{
     nombre: 'Movimientos',

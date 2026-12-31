@@ -101,7 +101,22 @@ test('resumen del mes: gastos, ingresos, categorías y días', () => {
   assert.equal(r.porDia.length, 31);
   assert.equal(r.porDia[7].total, 37700);
   assert.equal(r.porDia[8].total, 8000);
+  assert.equal(r.nGastos, 3);
+  assert.equal(r.nIngresos, 1);
+  assert.equal(r.mayorGasto.monto, 37700);
+  assert.equal(r.mayorIngreso.monto, 500000);
+  assert.deepEqual(r.ingresosPorCategoria, [{ categoria_id: 20, total: 500000, n: 1 }]);
+  assert.equal(r.ingresosPorDia[13].total, 500000);
+  assert.deepEqual(r.gastosPorCuenta, [{ cuenta_id: 1, total: 37700, n: 1 }, { cuenta_id: 2, total: 5000, n: 1 }, { cuenta_id: null, total: 3000, n: 1 }]);
+  assert.deepEqual(r.ingresosPorCuenta, [{ cuenta_id: 1, total: 500000, n: 1 }]);
   assert.deepEqual(L.mesesConMovimientos(d, '2026-12-18'), ['2026-12', '2026-11']);
+
+  const inv = L.resumenInversiones(d, '2026-12', '2026-12-18');
+  assert.equal(inv.total, 900000);
+  assert.equal(inv.aportesMes, 500000);
+  assert.equal(inv.retirosMes, 0);
+  assert.equal(inv.netoMes, 500000);
+  assert.equal(inv.movimientos.length, 1);
 });
 
 test('montos: leer y mostrar', () => {

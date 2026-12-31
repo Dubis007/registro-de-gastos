@@ -282,21 +282,39 @@ export function historialPersona(datos, personaId) {
 // -------------------------------------------------------------- resúmenes
 
 export function resumenMes(datos, mes) {
-  const r = { mes, gastos: 0, ingresos: 0, ahorro: 0, n: 0, porCategoria: [], porDia: [], ingresosPorCategoria: [] };
+  const r = {
+    mes, gastos: 0, ingresos: 0, ahorro: 0, n: 0, nGastos: 0, nIngresos: 0,
+    mayorGasto: null, mayorIngreso: null,
+    porCategoria: [], porDia: [], ingresosPorCategoria: [], ingresosPorDia: [],
+    gastosPorCuenta: [], ingresosPorCuenta: [],
+  };
   const cats = new Map();
   const ingresos = new Map();
-  const dias = new Map(diasDelMes(mes).map((f) => [f, { fecha: f, total: 0, n: 0 }]));
+  const gCuentas = new Map();
+  const iCuentas = new Map();
+  const diasLista = diasDelMes(mes);
+  const dias = new Map(diasLista.map((f) => [f, { fecha: f, total: 0, n: 0 }]));
+  const iDias = new Map(diasLista.map((f) => [f, { fecha: f, total: 0, n: 0 }]));
+  const sumar = (mapa, clave, monto) => {
+    const prev = mapa.get(clave) ?? { total: 0, n: 0 };
+    prev.total += monto;
+    prev.n += 1;
+    mapa.set(clave, prev);
+  };
   for (const m of datos.movimientos) {
     if (mesDe(m.fecha) !== mes) continue;
     r.n += 1;
     const e = efectos(m);
     if (e.gasto) {
       r.gastos += e.gasto;
+      r.nGastos += 1;
+      if (!r.mayorGasto || e.gasto > r.mayorGasto.monto) r.mayorGasto = { m, monto: e.gasto };
       const c = cats.get(m.categoria_id) ?? { categoria_id: m.categoria_id, total: 0, n: 0, subs: new Map() };
       c.total += e.gasto;
       c.n += 1;
       c.subs.set(m.subcategoria_id ?? null, (c.subs.get(m.subcategoria_id ?? null) ?? 0) + e.gasto);
       cats.set(m.categoria_id, c);
+      sumar(gCuentas, m.cuenta_id ?? null, e.gasto);
       const d = dias.get(m.fecha);
       if (d) {
         d.total += e.gasto;
@@ -305,16 +323,56 @@ export function resumenMes(datos, mes) {
     }
     if (e.ingreso) {
       r.ingresos += e.ingreso;
-      ingresos.set(m.categoria_id, (ingresos.get(m.categoria_id) ?? 0) + e.ingreso);
+      r.nIngresos += 1;
+      if (!r.mayorIngreso || e.ingreso > r.mayorIngreso.monto) r.mayorIngreso = { m, monto: e.ingreso };
+      sumar(ingresos, m.categoria_id, e.ingreso);
+      sumar(iCuentas, m.cuenta_id ?? null, e.ingreso);
+      const d = iDias.get(m.fecha);
+      if (d) {
+        d.total += e.ingreso;
+        d.n += 1;
+      }
     }
   }
   r.ahorro = r.ingresos - r.gastos;
   r.porCategoria = [...cats.values()]
     .map((c) => ({ ...c, subs: [...c.subs].map(([id, total]) => ({ subcategoria_id: id, total })).sort((a, b) => b.total - a.total) }))
     .sort((a, b) => b.total - a.total);
-  r.ingresosPorCategoria = [...ingresos].map(([id, total]) => ({ categoria_id: id, total })).sort((a, b) => b.total - a.total);
+  r.ingresosPorCategoria = [...ingresos].map(([id, v]) => ({ categoria_id: id, total: v.total, n: v.n })).sort((a, b) => b.total - a.total);
+  r.gastosPorCuenta = [...gCuentas].map(([id, v]) => ({ cuenta_id: id, total: v.total, n: v.n })).sort((a, b) => b.total - a.total);
+  r.ingresosPorCuenta = [...iCuentas].map(([id, v]) => ({ cuenta_id: id, total: v.total, n: v.n })).sort((a, b) => b.total - a.total);
   r.porDia = [...dias.values()];
+  r.ingresosPorDia = [...iDias.values()];
   return r;
+}
+
+export function resumenInversiones(datos, mes, hoy) {
+  const [y, m] = partesFecha(mes);
+  const hasta = mes === mesDe(hoy) ? hoy : fechaCon(y, m, 31);
+  const saldos = saldosCuentas(datos, hasta);
+  const cuentasInv = datos.cuentas.filter((c) => c.tipo === 'inversion' && (!c.archivada || (saldos.get(c.id) ?? 0) !== 0));
+  const ids = new Set(cuentasInv.map((c) => c.id));
+  const porCuenta = new Map(cuentasInv.map((c) => [c.id, { cuenta: c, saldo: saldos.get(c.id) ?? 0, aportes: 0, retiros: 0, n: 0 }]));
+  const movimientos = [];
+  for (const mov of datos.movimientos) {
+    if (mesDe(mov.fecha) !== mes) continue;
+    let toca = false;
+    for (const [cid, delta] of efectos(mov).cuentas) {
+      if (!ids.has(cid)) continue;
+      const item = porCuenta.get(cid);
+      if (mov.fecha < item.cuenta.inicio) continue;
+      toca = true;
+      item.n += 1;
+      if (delta > 0) item.aportes += delta;
+      else if (delta < 0) item.retiros += -delta;
+    }
+    if (toca) movimientos.push(mov);
+  }
+  const lista = [...porCuenta.values()].sort((a, b) => b.saldo - a.saldo || a.cuenta.orden - b.cuenta.orden);
+  const total = lista.reduce((s, x) => s + x.saldo, 0);
+  const aportesMes = lista.reduce((s, x) => s + x.aportes, 0);
+  const retirosMes = lista.reduce((s, x) => s + x.retiros, 0);
+  return { total, aportesMes, retirosMes, netoMes: aportesMes - retirosMes, cuentas: lista, movimientos: movimientos.reverse() };
 }
 
 export function mesesConMovimientos(datos, hoy) {

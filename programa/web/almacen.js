@@ -7,7 +7,12 @@ export const VERSION = '1.0';
 const MAX_MONTO = 10 ** 12;
 const TIPOS_CUENTA = new Set(['banco', 'efectivo', 'credito', 'inversion']);
 const TIPOS_CON_CUOTAS = new Set(['gasto', 'presto', 'encargo']);
-const CLAVES_CONFIG = new Set(['tope_gasto', 'meta_ahorro', 'apariencia']);
+const CLAVES_CONFIG = new Set(['tope_gasto', 'meta_ahorro', 'apariencia', 'inicio']);
+const TARJETAS_INICIO = ['gastos', 'ingresos', 'ahorro', 'disponible', 'efectivo', 'me_deben', 'deuda_tarjetas', 'invertido'];
+const SECCIONES_INICIO = ['alertas', 'metas', 'saldos', 'ultimos', 'personas'];
+const ENFOQUES_INICIO = new Set(['todo', 'gastos', 'ingresos', 'inversiones']);
+const PROFUNDIDAD_FLUJO = new Set(['oculto', 'normal', 'profundo']);
+const PROFUNDIDAD_INVERSION = new Set(['normal', 'profundo']);
 const TABLAS = ['cuentas', 'categorias', 'subcategorias', 'personas', 'fijos', 'movimientos', 'cierres', 'extractos'];
 
 export const TIPOS_CUENTA_INICIALES = [
@@ -162,6 +167,10 @@ function migrarV2(s) {
       cambio = true;
     }
   }
+  if (s.datos.config && !('inicio' in s.datos.config)) {
+    s.datos.config.inicio = null;
+    cambio = true;
+  }
   if ((s.versionEsquema ?? 1) < 2) {
     s.versionEsquema = 2;
     cambio = true;
@@ -183,7 +192,7 @@ function sembrar(hoy) {
       movimientos: [],
       cierres: [],
       extractos: [],
-      config: { tope_gasto: null, meta_ahorro: null, apariencia: null },
+      config: { tope_gasto: null, meta_ahorro: null, apariencia: null, inicio: null },
     },
   };
   const porBase = sembrarTiposCuenta(s);
@@ -635,13 +644,56 @@ export class Almacen {
     return eid;
   }
 
+  _validarListaClave(valor, validas) {
+    if (!Array.isArray(valor)) throw new ErrorLocal('La preferencia de inicio no es válida.', 'inicio');
+    const permitidas = new Set(validas);
+    const salida = [];
+    const vistos = new Set();
+    for (const item of valor) {
+      if (typeof item !== 'string' || !permitidas.has(item)) {
+        throw new ErrorLocal('La preferencia de inicio no es válida.', 'inicio');
+      }
+      if (!vistos.has(item)) {
+        vistos.add(item);
+        salida.push(item);
+      }
+    }
+    return salida;
+  }
+
+  _validarInicio(valor) {
+    validarObjeto(valor);
+    const enfoque = valor.enfoque ?? 'todo';
+    const pg = valor.profundidad_gastos ?? 'normal';
+    const pi = valor.profundidad_ingresos ?? 'oculto';
+    const pinv = valor.profundidad_inversiones ?? 'normal';
+    if (!ENFOQUES_INICIO.has(enfoque)) throw new ErrorLocal('El enfoque de inicio no es válido.', 'inicio');
+    if (!PROFUNDIDAD_FLUJO.has(pg) || !PROFUNDIDAD_FLUJO.has(pi) || !PROFUNDIDAD_INVERSION.has(pinv)) {
+      throw new ErrorLocal('La profundidad de inicio no es válida.', 'inicio');
+    }
+    const tarjetas = valor.tarjetas === undefined
+      ? [...TARJETAS_INICIO]
+      : this._validarListaClave(valor.tarjetas, TARJETAS_INICIO);
+    const secciones = valor.secciones === undefined
+      ? [...SECCIONES_INICIO]
+      : this._validarListaClave(valor.secciones, SECCIONES_INICIO);
+    return {
+      enfoque,
+      tarjetas,
+      secciones,
+      profundidad_gastos: pg,
+      profundidad_ingresos: pi,
+      profundidad_inversiones: pinv,
+    };
+  }
+
   _guardarConfig(s, entrada) {
     const x = validarObjeto(entrada);
     for (const [clave, valor] of Object.entries(x)) {
       if (!CLAVES_CONFIG.has(clave)) throw new ErrorLocal(`Ajuste desconocido: ${clave}.`, clave);
       if (clave === 'tope_gasto' || clave === 'meta_ahorro') {
         s.datos.config[clave] = validarEntero(valor, clave, 0, MAX_MONTO, true);
-      } else {
+      } else if (clave === 'apariencia') {
         if (valor === null) {
           s.datos.config.apariencia = null;
           continue;
@@ -656,6 +708,8 @@ export class Almacen {
           ap[k] = Math.round(n * 1000) / 1000;
         }
         s.datos.config.apariencia = ap;
+      } else {
+        s.datos.config.inicio = valor === null ? null : this._validarInicio(valor);
       }
     }
   }
@@ -711,7 +765,7 @@ export class Almacen {
         movimientos: [],
         cierres: [],
         extractos: [],
-        config: { tope_gasto: null, meta_ahorro: null, apariencia: null },
+        config: { tope_gasto: null, meta_ahorro: null, apariencia: null, inicio: null },
       },
     };
 
