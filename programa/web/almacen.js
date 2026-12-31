@@ -13,6 +13,7 @@ const SECCIONES_INICIO = ['alertas', 'metas', 'saldos', 'ultimos', 'personas'];
 const ENFOQUES_INICIO = new Set(['todo', 'gastos', 'ingresos', 'inversiones']);
 const PROFUNDIDAD_FLUJO = new Set(['oculto', 'normal', 'profundo']);
 const PROFUNDIDAD_INVERSION = new Set(['normal', 'profundo']);
+const TEMAS_APARIENCIA = new Set(['sistema', 'claro', 'oscuro']);
 const TABLAS = ['cuentas', 'categorias', 'subcategorias', 'personas', 'fijos', 'movimientos', 'cierres', 'extractos'];
 
 export const TIPOS_CUENTA_INICIALES = [
@@ -707,6 +708,9 @@ export class Almacen {
           }
           ap[k] = Math.round(n * 1000) / 1000;
         }
+        const tema = valor.tema ?? 'sistema';
+        if (!TEMAS_APARIENCIA.has(tema)) throw new ErrorLocal('El ajuste de apariencia no es válido.', clave);
+        ap.tema = tema;
         s.datos.config.apariencia = ap;
       } else {
         s.datos.config.inicio = valor === null ? null : this._validarInicio(valor);

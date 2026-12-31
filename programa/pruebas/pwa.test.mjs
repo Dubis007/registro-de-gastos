@@ -168,6 +168,13 @@ test('almacen PWA guarda, valida y restaura preferencias de Inicio', async () =>
   assert.equal((await alm.atender('GET', 'datos')).config.inicio, null);
   const rest = await alm.atender('POST', 'importar', copia);
   assert.deepEqual(rest.datos.config.inicio, pref);
+
+  const rAp = await alm.atender('PUT', 'config', { apariencia: { tema: 'oscuro', claridad: 0.3, intensidad: 0.8 } });
+  assert.deepEqual(rAp.datos.config.apariencia, { claridad: 0.3, intensidad: 0.8, tema: 'oscuro' });
+  await assert.rejects(
+    () => alm.atender('PUT', 'config', { apariencia: { tema: 'sepia', claridad: 0.5, intensidad: 0.5 } }),
+    ErrorLocal,
+  );
 });
 
 test('xlsx.js genera un archivo Excel válido y seguro contra inyección de fórmulas', () => {

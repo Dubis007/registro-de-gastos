@@ -187,6 +187,7 @@ SECCIONES_INICIO = ('alertas', 'metas', 'saldos', 'ultimos', 'personas')
 ENFOQUES_INICIO = ('todo', 'gastos', 'ingresos', 'inversiones')
 PROFUNDIDAD_FLUJO = ('oculto', 'normal', 'profundo')
 PROFUNDIDAD_INVERSION = ('normal', 'profundo')
+TEMAS_APARIENCIA = ('sistema', 'claro', 'oscuro')
 
 _FECHA_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 
@@ -827,6 +828,10 @@ class Base:
                     if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1:
                         raise ErrorDatos('El ajuste de apariencia no es válido.', clave)
                     ap[k] = round(float(x), 3)
+                tema = valor.get('tema', 'sistema')
+                if tema not in TEMAS_APARIENCIA:
+                    raise ErrorDatos('El ajuste de apariencia no es válido.', clave)
+                ap['tema'] = tema
                 texto = json.dumps(ap)
             else:
                 if valor is None:

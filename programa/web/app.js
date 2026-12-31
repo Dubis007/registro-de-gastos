@@ -126,26 +126,55 @@ function iniciarAtajos() {
 
 // ------------------------------------------------------------ apariencia
 
-const APARIENCIA_INICIAL = { claridad: 0.5, intensidad: 0.5 };
+const APARIENCIA_INICIAL = { tema: 'sistema', claridad: 0.5, intensidad: 0.5 };
+const TEMAS_VALIDOS = new Set(['sistema', 'claro', 'oscuro']);
 const PALABRAS = {
   claridad: (v) => (v < 34 ? 'suave' : v < 67 ? 'media' : 'clara'),
   intensidad: (v) => (v < 34 ? 'baja' : v < 67 ? 'media' : 'alta'),
 };
+const consultaOscuro = matchMedia('(prefers-color-scheme: dark)');
+
+function normalizarApariencia(x) {
+  const base = x && typeof x === 'object' ? x : {};
+  return {
+    tema: TEMAS_VALIDOS.has(base.tema) ? base.tema : 'sistema',
+    claridad: typeof base.claridad === 'number' ? base.claridad : 0.5,
+    intensidad: typeof base.intensidad === 'number' ? base.intensidad : 0.5,
+  };
+}
 
 function leerApariencia() {
   try {
     const a = JSON.parse(localStorage.getItem('apariencia') ?? 'null');
-    if (a && typeof a.claridad === 'number' && typeof a.intensidad === 'number') return a;
+    if (a && typeof a.claridad === 'number' && typeof a.intensidad === 'number') return normalizarApariencia(a);
   } catch {
     /* nada guardado */
   }
   return null;
 }
 
+function esOscuroActivo(tema) {
+  return tema === 'oscuro' || (tema === 'sistema' && consultaOscuro.matches);
+}
+
 function aplicarApariencia(a) {
   const r = document.documentElement.style;
   r.setProperty('--claridad', String(a.claridad));
   r.setProperty('--intensidad', String(a.intensidad));
+  const esquema = a.tema === 'oscuro' ? 'dark' : a.tema === 'claro' ? 'light' : 'light dark';
+  const metaEsquema = document.querySelector('meta[name="color-scheme"]');
+  if (metaEsquema) metaEsquema.setAttribute('content', esquema);
+  const oscuro = esOscuroActivo(a.tema);
+  const metaTema = document.querySelector('meta[name="theme-color"]');
+  if (metaTema) metaTema.setAttribute('content', oscuro ? '#212522' : '#4f7565');
+  const hueco = document.querySelector('#apariencia-boton .icono-hueco');
+  if (hueco) hueco.replaceChildren(icono(oscuro ? 'luna' : 'sol'));
+  const estadoTema = document.getElementById('tema-estado');
+  if (estadoTema) {
+    estadoTema.textContent = a.tema === 'sistema'
+      ? `Sigue el tema del dispositivo (actualmente ${consultaOscuro.matches ? 'oscuro' : 'claro'}).`
+      : a.tema === 'oscuro' ? 'Modo oscuro activado siempre.' : 'Modo claro activado siempre.';
+  }
 }
 
 let temporizadorApariencia = null;
@@ -162,10 +191,23 @@ function guardarApariencia(a) {
 }
 
 function iniciarApariencia() {
-  let a = leerApariencia() ?? estado.datos.config.apariencia ?? { ...APARIENCIA_INICIAL };
-  a = { claridad: a.claridad ?? 0.5, intensidad: a.intensidad ?? 0.5 };
+  let a = leerApariencia() ?? normalizarApariencia(estado.datos.config.apariencia);
   aplicarApariencia(a);
   if (!leerApariencia()) localStorage.setItem('apariencia', JSON.stringify(a));
+
+  const radiosTema = [...document.querySelectorAll('input[name="apariencia-tema"]')];
+  const pintarTema = () => {
+    for (const r of radiosTema) r.checked = r.value === a.tema;
+  };
+  pintarTema();
+  for (const radio of radiosTema) {
+    radio.addEventListener('change', () => {
+      if (!radio.checked) return;
+      a.tema = radio.value;
+      aplicarApariencia(a);
+      guardarApariencia(a);
+    });
+  }
 
   const controles = ['claridad', 'intensidad'].map((clave) => {
     const input = document.getElementById(clave);
@@ -190,8 +232,8 @@ function iniciarApariencia() {
     return { input, pintar, clave };
   });
   const aplicarEstado = (nuevo) => {
-    a = { ...(nuevo ?? APARIENCIA_INICIAL) };
-    a = { claridad: a.claridad ?? 0.5, intensidad: a.intensidad ?? 0.5 };
+    a = normalizarApariencia(nuevo ?? APARIENCIA_INICIAL);
+    pintarTema();
     for (const c of controles) {
       c.input.value = String(Math.round(a[c.clave] * 100));
       c.pintar();
@@ -210,9 +252,24 @@ function iniciarApariencia() {
   addEventListener('apariencia-actualizada', (e) => {
     aplicarEstado(e.detail);
   });
+  addEventListener('storage', (e) => {
+    if (e.key === 'apariencia' && e.newValue) {
+      try {
+        aplicarEstado(JSON.parse(e.newValue));
+      } catch {
+        /* valor inválido */
+      }
+    }
+  });
+  consultaOscuro.addEventListener('change', () => {
+    if (a.tema === 'sistema') aplicarApariencia(a);
+  });
   const panel = document.getElementById('apariencia');
   panel.addEventListener('toggle', (e) => {
-    if (e.newState === 'open') controles[0].input.focus();
+    if (e.newState === 'open') {
+      const activo = radiosTema.find((r) => r.checked) ?? controles[0].input;
+      activo.focus();
+    }
   });
 }
 

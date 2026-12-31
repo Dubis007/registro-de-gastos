@@ -663,7 +663,7 @@ export default {
         listaFijos(),
         h('p', { class: 'seccion' }, h('button', { type: 'button', class: 'boton', onclick: () => dialogoFijo() }, icono('mas', { tam: 18 }), 'Agregar gasto fijo'))),
       seccion('apariencia', 'Apariencia',
-        h('p', null, 'Con «Claridad» el fondo se vuelve más suave o más claro; con «Intensidad» la letra y los colores se marcan más o menos. El programa recuerda lo que elija.'),
+        h('p', null, 'Elija tema Claro, Oscuro o Sistema, y ajuste «Claridad» e «Intensidad». El programa recuerda lo que elija.'),
         h('p', null, h('button', { type: 'button', class: 'boton', popovertarget: 'apariencia' }, icono('sol', { tam: 18 }), 'Ajustar la apariencia'))),
       seccion('atajos', 'Atajos de teclado', atajos()),
       seccion('respaldo', 'Copias de seguridad y Excel',

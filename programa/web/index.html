@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#4f7565">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -41,13 +41,22 @@
 
 <dialog id="apariencia" popover class="apariencia" aria-labelledby="apariencia-titulo">
   <h2 id="apariencia-titulo">Apariencia</h2>
+  <fieldset class="chips segmentos auto" aria-describedby="tema-estado">
+    <legend>Tema</legend>
+    <div class="chips-lista">
+      <label class="chip"><input type="radio" name="apariencia-tema" value="claro" class="solo-lectores"><span>Claro</span></label>
+      <label class="chip"><input type="radio" name="apariencia-tema" value="oscuro" class="solo-lectores"><span>Oscuro</span></label>
+      <label class="chip"><input type="radio" name="apariencia-tema" value="sistema" class="solo-lectores"><span>Sistema</span></label>
+    </div>
+    <p class="ayuda" id="tema-estado"></p>
+  </fieldset>
   <div class="deslizador">
     <div class="deslizador-cabeza">
       <label for="claridad">Claridad</label>
       <output for="claridad" id="claridad-valor"></output>
     </div>
     <input type="range" id="claridad" min="0" max="100" step="1">
-    <p class="ayuda">Más a la izquierda, fondo más suave; a la derecha, más claro.</p>
+    <p class="ayuda" id="claridad-ayuda">Más a la izquierda, fondo más suave; a la derecha, más claro.</p>
   </div>
   <div class="deslizador">
     <div class="deslizador-cabeza">

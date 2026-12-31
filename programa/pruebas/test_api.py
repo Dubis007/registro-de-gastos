@@ -329,6 +329,10 @@ class PruebasServidor(unittest.TestCase):
         self.assertEqual(estado, 200, r)
         self.error('PUT', '/api/config', {'otra_cosa': 1}, campo='otra_cosa')
         self.error('PUT', '/api/config', {'apariencia': {'claridad': 2, 'intensidad': 0.5}}, campo='apariencia')
+        self.error('PUT', '/api/config', {'apariencia': {'tema': 'neon', 'claridad': 0.5, 'intensidad': 0.5}}, campo='apariencia')
+        estado, _, r = self.pedir('PUT', '/api/config', {'apariencia': {'tema': 'oscuro', 'claridad': 0.4, 'intensidad': 0.7}})
+        self.assertEqual(estado, 200, r)
+        self.assertEqual(r['datos']['config']['apariencia'], {'claridad': 0.4, 'intensidad': 0.7, 'tema': 'oscuro'})
         self.error('PUT', '/api/config', {'tope_gasto': -1}, campo='tope_gasto')
 
         # Preferencias personalizables de Inicio.
