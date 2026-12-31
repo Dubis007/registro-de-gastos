@@ -121,6 +121,7 @@ class PruebasServidor(unittest.TestCase):
         estado, r, ping = self.pedir('GET', '/api/ping')
         self.assertEqual(estado, 200)
         self.assertEqual(ping['app'], 'registroDEgastos')
+        self.assertTrue(isinstance(ping.get('huella'), str) and len(ping['huella']) == 16)
         self.assertEqual(r.getheader('X-Content-Type-Options'), 'nosniff')
         estado, r, d = self.pedir('GET', '/api/datos')
         self.assertEqual(estado, 200)

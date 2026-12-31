@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import logging
 import logging.handlers
@@ -20,6 +21,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,6 +39,18 @@ APP = 'registroDEgastos'
 VERSION = '1.0'
 RAIZ = PROGRAMA.parent
 WEB = PROGRAMA / 'web'
+
+
+def _huella_codigo():
+    h = hashlib.sha256()
+    for nombre in ('servidor.py', 'bd.py', 'excel.py'):
+        ruta = PROGRAMA / nombre
+        if ruta.is_file():
+            h.update(ruta.read_bytes())
+    return h.hexdigest()[:16]
+
+
+HUELLA = _huella_codigo()
 PUERTO = 8740
 LIMITE = 1 << 20
 LIMITE_EXPORTAR = 16 << 20
@@ -267,7 +281,7 @@ class Manejador(BaseHTTPRequestHandler):
         base = app.base
         if metodo == 'GET':
             if partes == ['ping']:
-                return self._json(200, {'app': APP, 'version': VERSION})
+                return self._json(200, {'app': APP, 'version': VERSION, 'huella': HUELLA})
             if partes == ['datos']:
                 return self._json(200, base.datos())
             return self._error(404, 'No encontrado.')
@@ -357,7 +371,8 @@ def configurar_registro(carpeta: Path):
 
 
 def instancia_activa(info: Path):
-    """Si ya hay un servidor de este programa corriendo, devuelve su puerto."""
+    """Si ya hay un servidor de este programa corriendo con la misma versión de código, devuelve su puerto.
+    Si el código en disco cambió, cierra la instancia anterior para arrancar la nueva."""
     try:
         puerto = int(json.loads(info.read_text(encoding='utf-8'))['puerto'])
     except (OSError, ValueError, KeyError, TypeError):
@@ -365,10 +380,36 @@ def instancia_activa(info: Path):
     abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with abridor.open(f'http://127.0.0.1:{puerto}/api/ping', timeout=2) as r:
-            if json.load(r).get('app') == APP:
-                return puerto
+            ping = json.load(r)
     except (OSError, ValueError):
         return None
+    if ping.get('app') != APP:
+        return None
+    if ping.get('huella') == HUELLA:
+        return puerto
+    # El código del servidor cambió desde que arrancó la instancia previa: apagarla limpiamente.
+    log.info('Reiniciando servidor desactualizado en el puerto %s', puerto)
+    req = urllib.request.Request(
+        f'http://127.0.0.1:{puerto}/api/apagar',
+        data=b'{}',
+        method='POST',
+        headers={
+            'Content-Type': 'application/json',
+            'Origin': f'http://127.0.0.1:{puerto}',
+        },
+    )
+    try:
+        with abridor.open(req, timeout=3):
+            pass
+    except OSError:
+        pass
+    limite = time.monotonic() + 5
+    while time.monotonic() < limite:
+        try:
+            with abridor.open(f'http://127.0.0.1:{puerto}/api/ping', timeout=0.5):
+                time.sleep(0.1)
+        except OSError:
+            break
     return None
 
 
