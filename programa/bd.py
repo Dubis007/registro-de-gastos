@@ -13,7 +13,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
-VERSION_ESQUEMA = 2
+VERSION_ESQUEMA = 3
 MAX_MONTO = 10 ** 12
 
 ESQUEMA = """
@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS cuentas (
     cupo          INTEGER,
     dia_corte     INTEGER,
     dia_pago      INTEGER,
+    corte_incluye_dia INTEGER NOT NULL DEFAULT 0,
     nota          TEXT    NOT NULL DEFAULT '',
     orden         INTEGER NOT NULL DEFAULT 0,
     archivada     INTEGER NOT NULL DEFAULT 0
@@ -267,10 +268,14 @@ class Base:
                     self._sembrar(c, hoy or dt.date.today().isoformat())
                 else:
                     self._migrar_v2(c)
+                    self._migrar_v3(c)
                 c.execute(f'PRAGMA user_version = {VERSION_ESQUEMA}')
-        elif version < 2:
+        elif version < VERSION_ESQUEMA:
             with self.transaccion() as c:
-                self._migrar_v2(c)
+                if version < 2:
+                    self._migrar_v2(c)
+                if version < 3:
+                    self._migrar_v3(c)
                 c.execute(f'PRAGMA user_version = {VERSION_ESQUEMA}')
 
     def cerrar(self):
@@ -310,6 +315,11 @@ class Base:
                 por_base.setdefault(f['base'], f['id'])
         for base, tid in por_base.items():
             c.execute('UPDATE cuentas SET tipo_id = ? WHERE tipo_id IS NULL AND tipo = ?', (tid, base))
+
+    def _migrar_v3(self, c):
+        cols = {r['name'] for r in c.execute('PRAGMA table_info(cuentas)')}
+        if 'corte_incluye_dia' not in cols:
+            c.execute('ALTER TABLE cuentas ADD COLUMN corte_incluye_dia INTEGER NOT NULL DEFAULT 0')
 
     def _sembrar(self, c, hoy):
         por_base = self._sembrar_tipos_cuenta(c)
@@ -357,6 +367,8 @@ class Base:
         for m in movimientos:
             m['partes'] = por_mov.get(m['id'], [])
             m['revisar'] = bool(m['revisar'])
+        for x in cuentas:
+            x['corte_incluye_dia'] = bool(x['corte_incluye_dia'])
         for x in cuentas + categorias + personas:
             x['archivada'] = bool(x['archivada'])
         return {
@@ -593,7 +605,7 @@ class Base:
             'tipo_id': tipo_id,
             'inicio': _fecha(d.get('inicio'), 'inicio'),
             'saldo_inicial': _entero(d.get('saldo_inicial'), 'saldo_inicial', -MAX_MONTO, MAX_MONTO, nulo=True),
-            'cupo': None, 'dia_corte': None, 'dia_pago': None,
+            'cupo': None, 'dia_corte': None, 'dia_pago': None, 'corte_incluye_dia': 0,
             'nota': _texto(d.get('nota'), 'nota', 300),
             'orden': _entero(d.get('orden') or 0, 'orden', -10 ** 6, 10 ** 6),
             'archivada': 1 if d.get('archivada') else 0,
@@ -602,6 +614,7 @@ class Base:
             v['cupo'] = _entero(d.get('cupo'), 'cupo', 0, MAX_MONTO, nulo=True)
             v['dia_corte'] = _entero(d.get('dia_corte'), 'dia_corte', 1, 31)
             v['dia_pago'] = _entero(d.get('dia_pago'), 'dia_pago', 1, 31)
+            v['corte_incluye_dia'] = 1 if d.get('corte_incluye_dia') else 0
         return v
 
     def _val_categorias(self, c, d, actual):
@@ -895,10 +908,10 @@ class Base:
                     cid = _entero(x.get('id'), 'cuentas.id', 1)
                     v = self._val_cuentas(c, x, None)
                     c.execute(
-                        'INSERT INTO cuentas (id, nombre, tipo, tipo_id, inicio, saldo_inicial, cupo, dia_corte, dia_pago, nota, orden, archivada)'
-                        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        'INSERT INTO cuentas (id, nombre, tipo, tipo_id, inicio, saldo_inicial, cupo, dia_corte, dia_pago, corte_incluye_dia, nota, orden, archivada)'
+                        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                         (cid, v['nombre'], v['tipo'], v['tipo_id'], v['inicio'], v['saldo_inicial'], v['cupo'],
-                         v['dia_corte'], v['dia_pago'], v['nota'], v['orden'], v['archivada']))
+                         v['dia_corte'], v['dia_pago'], v['corte_incluye_dia'], v['nota'], v['orden'], v['archivada']))
 
                 for x in categorias:
                     _objeto(x)

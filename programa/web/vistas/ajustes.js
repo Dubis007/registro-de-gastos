@@ -1,6 +1,6 @@
 // Ajustes: metas, cuentas, categorías, gastos fijos, atajos, copias de seguridad y Excel.
 import {
-  h, icono, vaciar, avisar, abrirDialogo, confirmar, campo, campoMonto, leerMonto, mostrarError, limpiarError, limpiarErrores,
+  h, icono, vaciar, avisar, abrirDialogo, confirmar, campo, campoMonto, leerMonto, grupoChips, mostrarError, limpiarError, limpiarErrores,
   enfocarCampo, opcionesSelect, uid,
 } from '../ui.js';
 import {
@@ -171,13 +171,49 @@ export function dialogoCuenta(cuenta = null) {
   const cupoCaja = campoMonto({ id: `${id}-cupo`, valor: cuenta?.cupo ?? null });
   const corte = h('input', { type: 'number', id: `${id}-corte`, name: 'dia_corte', min: 1, max: 31, step: 1, inputmode: 'numeric', value: cuenta?.dia_corte ?? 15 });
   const pago = h('input', { type: 'number', id: `${id}-pago`, name: 'dia_pago', min: 1, max: 31, step: 1, inputmode: 'numeric', value: cuenta?.dia_pago ?? 5 });
+  let incluyeDia = Boolean(cuenta?.corte_incluye_dia);
+  const previaCiclo = h('p', { class: 'vista-previa-ciclo', 'aria-live': 'polite' });
+  const actualizarPrevia = () => {
+    const dc = Number(corte.value);
+    const dp = Number(pago.value);
+    if (!Number.isInteger(dc) || dc < 1 || dc > 31 || !Number.isInteger(dp) || dp < 1 || dp > 31) {
+      previaCiclo.textContent = 'Escriba un día de corte y de pago entre 1 y 31 para ver el ejemplo del ciclo.';
+      return;
+    }
+    const hoy = L.hoyISO();
+    const C = L.cortePara(hoy, dc, incluyeDia);
+    const { desde, hasta } = L.rangoCiclo(C, dc, incluyeDia);
+    const fPago = L.fechaPago(C, dp);
+    const mesTexto = L.mesDe(fPago) === L.mesDe(C) ? 'mismo mes' : 'mes siguiente';
+    previaCiclo.textContent = `Ejemplo con estas fechas: compras del ${L.fechaCorta(desde)} al ${L.fechaCorta(hasta)} · corte el ${L.fechaCorta(C)} · pago a más tardar el ${L.fechaCorta(fPago)} (${mesTexto}).`;
+  };
+  corte.addEventListener('input', actualizarPrevia);
+  pago.addEventListener('input', actualizarPrevia);
+  const reglaCorte = grupoChips({
+    nombre: `${id}-regla-corte`,
+    leyenda: 'Compras hechas el mismo día de corte',
+    clase: 'segmentos auto',
+    valor: incluyeDia ? 'actual' : 'nuevo',
+    opciones: [
+      { valor: 'nuevo', texto: 'Abren el nuevo ciclo' },
+      { valor: 'actual', texto: 'Cierran el ciclo actual' },
+    ],
+    alCambiar: (v) => {
+      incluyeDia = v === 'actual';
+      actualizarPrevia();
+    },
+  });
+  actualizarPrevia();
   const nota = h('textarea', { id: `${id}-nota`, name: 'nota', maxlength: 300, rows: 2 });
   nota.value = cuenta?.nota ?? '';
   const archivada = h('input', { type: 'checkbox', id: `${id}-archivada`, name: 'archivada', checked: !!cuenta?.archivada });
-  const credito = h('div', { class: 'form-fila' },
-    campo({ etiqueta: 'Cupo', id: `${id}-cupo`, control: cupoCaja, campo: 'cupo', opcional: true }),
-    campo({ etiqueta: 'Día de corte', id: `${id}-corte`, control: corte, campo: 'dia_corte' }),
-    campo({ etiqueta: 'Día límite de pago', id: `${id}-pago`, control: pago, campo: 'dia_pago' }));
+  const credito = h('div', { class: 'dialogo-campos' },
+    h('div', { class: 'form-fila' },
+      campo({ etiqueta: 'Cupo', id: `${id}-cupo`, control: cupoCaja, campo: 'cupo', opcional: true }),
+      campo({ etiqueta: 'Día de corte', id: `${id}-corte`, control: corte, campo: 'dia_corte' }),
+      campo({ etiqueta: 'Día límite de pago', id: `${id}-pago`, control: pago, campo: 'dia_pago' })),
+    reglaCorte,
+    previaCiclo);
   const ajustarTipo = () => {
     credito.hidden = !esCredito();
     etiquetaSaldo.textContent = esCredito() ? 'Deuda en la fecha de inicio' : 'Saldo en la fecha de inicio';
@@ -211,7 +247,7 @@ export function dialogoCuenta(cuenta = null) {
       type: 'button', class: 'boton pequeno sutil',
       onclick: () => dialogoGestionarTipos({ alElegir: (nuevoId) => llenarTipos(nuevoId) }),
     }, icono('ajustes', { tam: 16 }), 'Gestionar tipos'));
-  const leer = () => JSON.stringify([nombre.value, tipo.value, inicio.value, saldo.value, cupoCaja.querySelector('input').value, corte.value, pago.value, nota.value, archivada.checked]);
+  const leer = () => JSON.stringify([nombre.value, tipo.value, inicio.value, saldo.value, cupoCaja.querySelector('input').value, corte.value, pago.value, incluyeDia, nota.value, archivada.checked]);
   const original = leer();
   const cuerpo = h('div', { class: 'dialogo-campos' },
     campo({ etiqueta: 'Nombre', id: `${id}-nombre`, control: nombre, campo: 'nombre' }),
@@ -259,6 +295,7 @@ export function dialogoCuenta(cuenta = null) {
         cupo: esCredito() ? leerMonto(cupoCaja.querySelector('input')) : null,
         dia_corte: esCredito() ? Number(corte.value) || null : null,
         dia_pago: esCredito() ? Number(pago.value) || null : null,
+        corte_incluye_dia: esCredito() ? incluyeDia : false,
         nota: nota.value.trim(), archivada: archivada.checked,
       };
       if (!datos.nombre) {
@@ -428,7 +465,7 @@ function listaCuentas() {
         nombreTipoCuenta(c),
         `desde el ${L.fechaCorta(c.inicio, { anio: true })}`,
         c.saldo_inicial == null ? 'sin saldo de partida' : c.tipo === 'credito' ? `deuda de partida ${L.pesos(-c.saldo_inicial)}` : `saldo de partida ${L.pesos(c.saldo_inicial)}`,
-        c.tipo === 'credito' ? `corte día ${c.dia_corte}, pago día ${c.dia_pago}${c.cupo ? `, cupo ${L.pesos(c.cupo)}` : ''}` : null,
+        c.tipo === 'credito' ? `corte día ${c.dia_corte} (${c.corte_incluye_dia ? 'cierra ciclo' : 'abre ciclo'}), pago día ${c.dia_pago}${c.cupo ? `, cupo ${L.pesos(c.cupo)}` : ''}` : null,
       ].filter(Boolean).join(' · '))),
     h('div', { class: 'acciones' }, h('button', { type: 'button', class: 'boton pequeno', dataset: { foco: `cuenta-${c.id}` }, onclick: () => dialogoCuenta(c) },
       icono('editar', { tam: 16 }), 'Editar')))));

@@ -156,15 +156,29 @@ test('fechas', () => {
 });
 
 test('cortes y fechas de pago de la tarjeta', () => {
+  // Por defecto (incluyeDia = false): el día de corte abre el nuevo ciclo (ej. 25 → 25 al 24).
   assert.equal(L.cortePara('2026-12-18', 25), '2026-12-25');
-  assert.equal(L.cortePara('2026-12-25', 25), '2026-12-25');
+  assert.equal(L.cortePara('2026-12-24', 25), '2026-12-25');
+  assert.equal(L.cortePara('2026-12-25', 25), '2027-01-25');
   assert.equal(L.cortePara('2026-12-26', 25), '2027-01-25');
-  assert.equal(L.cortePara('2027-02-10', 31), '2027-02-28');
+  assert.equal(L.cortePara('2027-02-27', 31), '2027-02-28');
+  assert.equal(L.cortePara('2027-02-28', 31), '2027-03-31');
   assert.equal(L.cortePara('2028-03-01', 30), '2028-03-30');
+  assert.deepEqual(L.rangoCiclo('2027-01-25', 25), { desde: '2026-12-25', hasta: '2027-01-24' });
+  assert.deepEqual(L.rangoCiclo('2027-02-28', 31), { desde: '2027-01-31', hasta: '2027-02-27' });
+
+  // Con incluyeDia = true: el día de corte cierra el ciclo actual (ej. 25 → 26 al 25).
+  assert.equal(L.cortePara('2026-12-25', 25, true), '2026-12-25');
+  assert.equal(L.cortePara('2026-12-26', 25, true), '2027-01-25');
+  assert.deepEqual(L.rangoCiclo('2027-01-25', 25, true), { desde: '2026-12-26', hasta: '2027-01-25' });
+
   assert.equal(L.corteAnterior('2027-01-25', 25), '2026-12-25');
   assert.equal(L.corteSiguiente('2027-01-31', 31), '2027-02-28');
   assert.equal(L.fechaPago('2026-12-25', 14), '2027-01-14');
   assert.equal(L.fechaPago('2026-12-05', 20), '2026-12-20');
+  assert.equal(L.fechaPago('2026-12-28', 30), '2027-01-30');
+  assert.equal(L.fechaPago('2026-12-20', 26), '2027-01-26');
+  assert.equal(L.fechaPago('2026-12-20', 27), '2026-12-27');
   assert.equal(L.fechaPago('2027-01-31', 30), '2027-02-28');
   assert.equal(L.mesesEntre('2026-12-25', '2027-03-25'), 3);
 });
@@ -179,6 +193,8 @@ test('estado de la tarjeta: factura, cuotas, pagos, vencido y extracto', () => {
   assert.equal(e.deuda, 170000);
   assert.equal(e.disponible, 330000);
   assert.equal(e.proximo.corte, '2026-12-25');
+  assert.equal(e.proximo.desde, '2026-11-25');
+  assert.equal(e.proximo.hasta, '2026-12-24');
   assert.equal(e.proximo.pago, '2027-01-14');
   assert.equal(e.proximo.pendiente, 50000 + 30000 + 30000);
   assert.equal(e.proximo.cerrada, false);
@@ -187,23 +203,49 @@ test('estado de la tarjeta: factura, cuotas, pagos, vencido y extracto', () => {
   assert.deepEqual([e.cuotas[0].facturadas, e.cuotas[0].valorCuota, e.cuotas[0].porFacturar], [1, 30000, 60000]);
   assert.equal(e.periodo.length, 2);
 
+  // Una compra hecha el mismo 25 dic abre el nuevo ciclo (25 dic – 24 ene), no entra en el corte del 25 dic.
+  mov(d, { fecha: '2026-12-25', tipo: 'gasto', monto: 12000, cuenta_id: 4 });
   mov(d, { fecha: '2026-12-28', tipo: 'transferencia', monto: 20000, cuenta_id: 1, destino_id: 4 });
   e = L.estadoTarjeta(d, tarjeta, '2026-12-28');
   assert.equal(e.proximo.corte, '2026-12-25');
+  assert.equal(e.proximo.pago, '2027-01-14');
   assert.equal(e.proximo.cerrada, true);
   assert.equal(e.proximo.pendiente, 90000);
-  assert.equal(e.deuda, 150000);
+  assert.equal(e.anterior.calculado, 110000);
+  assert.equal(e.anterior.pagosDespues, 20000);
+  assert.equal(e.abierta.desde, '2026-12-25');
+  assert.equal(e.abierta.hasta, '2027-01-24');
+  assert.equal(e.deuda, 162000);
   assert.equal(e.cuotas[0].facturadas, 2, 'en la factura abierta de enero ya va la segunda cuota');
+  assert.equal(e.periodo.length, 2, 'el periodo 25 dic – 24 ene incluye la compra del 25 dic y el pago del 28 dic');
+
+  // Si la tarjeta se configura con corte_incluye_dia = true (ciclo 26 al 25), la compra del 25 dic sí entra al corte del 25 dic.
+  const eIncluye = L.estadoTarjeta(d, { ...tarjeta, corte_incluye_dia: true }, '2026-12-28');
+  assert.equal(eIncluye.anterior.calculado, 122000);
+  assert.equal(eIncluye.abierta.desde, '2026-12-26');
+  assert.equal(eIncluye.abierta.hasta, '2027-01-25');
+  assert.equal(eIncluye.periodo.length, 1);
 
   e = L.estadoTarjeta(d, tarjeta, '2027-01-20');
   assert.equal(e.vencido, 90000);
   assert.equal(e.proximo.corte, '2027-01-25');
-  assert.equal(e.proximo.pendiente, 50000 + 30000 + 60000 - 20000);
+  assert.equal(e.proximo.pendiente, 50000 + 30000 + 60000 + 12000 - 20000);
 
+  // Extracto manual y caso donde los pagos posteriores cubren la factura antes del vencimiento.
   d.extractos.push({ id: 1, cuenta_id: 4, corte: '2026-12-25', valor: 112000 });
   e = L.estadoTarjeta(d, tarjeta, '2026-12-28');
   assert.equal(e.proximo.pendiente, 112000 - 20000);
   assert.equal(e.anterior.calculado, 110000);
+  assert.equal(e.anteriorPagada, false);
+
+  d.extractos[0].valor = 15000;
+  e = L.estadoTarjeta(d, tarjeta, '2027-01-01');
+  assert.equal(e.enVentanaPago, true);
+  assert.equal(e.anterior.pagada, true);
+  assert.equal(e.anteriorPagada, true);
+  assert.equal(e.anterior.pendiente, 0);
+  assert.equal(e.proximo.corte, '2027-01-25');
+  assert.equal(e.proximo.pago, '2027-02-14');
 
   e = L.estadoTarjeta(d, tarjeta, '2027-03-26');
   assert.equal(e.cuotas.length, 0, 'la compra a 3 cuotas ya quedó facturada');

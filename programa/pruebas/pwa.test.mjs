@@ -121,6 +121,19 @@ test('almacen PWA permite gestionar tipos de cuenta y migra estados v1', async (
   assert.equal(d0.tipos_cuenta.length, 5);
   assert.ok(d0.tipos_cuenta.some((t) => t.nombre === 'Ahorros' && t.base === 'banco'));
   assert.ok(d0.cuentas[0].tipo_id != null);
+  assert.equal(d0.cuentas[0].corte_incluye_dia, false);
+
+  // Tarjeta guarda corte_incluye_dia y sobrevive a respaldo JSON.
+  const credTipo = d0.tipos_cuenta.find((t) => t.base === 'credito').id;
+  const rTar = await alm.atender('POST', 'cuentas', {
+    nombre: 'Tarjeta prueba', tipo_id: credTipo, inicio: '2026-12-28', dia_corte: 25, dia_pago: 14, corte_incluye_dia: true,
+  });
+  const tar = rTar.datos.cuentas.find((c) => c.id === rTar.id);
+  assert.equal(tar.corte_incluye_dia, true);
+  const copiaTar = { formato: APP, version: 1, exportado: '2026-12-28T12:00:00Z', datos: rTar.datos };
+  const restTar = await alm.atender('POST', 'importar', copiaTar);
+  assert.equal(restTar.datos.cuentas.find((c) => c.id === rTar.id).corte_incluye_dia, true);
+  await alm.atender('DELETE', `cuentas/${rTar.id}`);
 
   // Crear, renombrar, usar en cuenta y borrar tipo personalizado.
   const rTipo = await alm.atender('POST', 'tipos_cuenta', { nombre: 'CDT', base: 'inversion' });

@@ -167,13 +167,17 @@ function migrarV2(s) {
       c.tipo_id = porBase.get(c.tipo) ?? null;
       cambio = true;
     }
+    if (typeof c.corte_incluye_dia !== 'boolean') {
+      c.corte_incluye_dia = Boolean(c.corte_incluye_dia);
+      cambio = true;
+    }
   }
   if (s.datos.config && !('inicio' in s.datos.config)) {
     s.datos.config.inicio = null;
     cambio = true;
   }
-  if ((s.versionEsquema ?? 1) < 2) {
-    s.versionEsquema = 2;
+  if ((s.versionEsquema ?? 1) < 3) {
+    s.versionEsquema = 3;
     cambio = true;
   }
   return cambio;
@@ -181,7 +185,7 @@ function migrarV2(s) {
 
 function sembrar(hoy) {
   const s = {
-    versionEsquema: 2,
+    versionEsquema: 3,
     sigId: { tipos_cuenta: 1, cuentas: 1, categorias: 1, subcategorias: 1, personas: 1, fijos: 1, movimientos: 1, cierres: 1, extractos: 1 },
     datos: {
       tipos_cuenta: [],
@@ -199,8 +203,8 @@ function sembrar(hoy) {
   const porBase = sembrarTiposCuenta(s);
   CUENTAS_INICIALES.forEach(([nombre, tipo, nota, cupo, dia_corte, dia_pago], idx) => {
     s.datos.cuentas.push({
-      id: s.sigId.cuentas++, nombre, tipo, tipo_id: porBase.get(tipo) ?? null, inicio: hoy, saldo_inicial: null, cupo, dia_corte, dia_pago, nota,
-      orden: idx + 1, archivada: false,
+      id: s.sigId.cuentas++, nombre, tipo, tipo_id: porBase.get(tipo) ?? null, inicio: hoy, saldo_inicial: null, cupo, dia_corte, dia_pago,
+      corte_incluye_dia: false, nota, orden: idx + 1, archivada: false,
     });
   });
   CATEGORIAS_INICIALES.forEach(([tipo, nombre, clave, subs], idx) => {
@@ -450,6 +454,7 @@ export class Almacen {
       cupo: null,
       dia_corte: null,
       dia_pago: null,
+      corte_incluye_dia: false,
       nota: validarTexto(entrada.nota, 'nota', 300),
       orden: validarEntero(entrada.orden || 0, 'orden', -1000000, 1000000),
       archivada: Boolean(entrada.archivada),
@@ -458,6 +463,7 @@ export class Almacen {
       v.cupo = validarEntero(entrada.cupo, 'cupo', 0, MAX_MONTO, true);
       v.dia_corte = validarEntero(entrada.dia_corte, 'dia_corte', 1, 31);
       v.dia_pago = validarEntero(entrada.dia_pago, 'dia_pago', 1, 31);
+      v.corte_incluye_dia = Boolean(entrada.corte_incluye_dia);
     }
     return v;
   }
@@ -757,7 +763,7 @@ export class Almacen {
     validarObjeto(config);
 
     const nuevo = {
-      versionEsquema: 2,
+      versionEsquema: 3,
       sigId: { tipos_cuenta: 1, cuentas: 1, categorias: 1, subcategorias: 1, personas: 1, fijos: 1, movimientos: 1, cierres: 1, extractos: 1 },
       datos: {
         tipos_cuenta: [],

@@ -445,11 +445,14 @@ export function historialCierres(datos, maxDias = 31) {
 
 // -------------------------------------------------------- tarjeta de crédito
 
-// Corte al que pertenece una compra: el de este mes si aún no ha pasado, si no el del siguiente.
-export function cortePara(fecha, diaCorte) {
+// Corte al que pertenece una fecha.
+// Si incluyeDia = false (predeterminado): el día de corte abre el nuevo ciclo (ej. 25 → compras del 25 al 24).
+// Si incluyeDia = true: el día de corte cierra el ciclo actual (ej. 25 → compras del 26 al 25).
+export function cortePara(fecha, diaCorte, incluyeDia = false) {
   const [y, m] = partesFecha(fecha);
   const esteMes = fechaCon(y, m, diaCorte);
-  return fecha <= esteMes ? esteMes : fechaCon(y, m + 1, diaCorte);
+  const entraEnEste = incluyeDia ? fecha <= esteMes : fecha < esteMes;
+  return entraEnEste ? esteMes : fechaCon(y, m + 1, diaCorte);
 }
 export function corteAnterior(corte, diaCorte) {
   const [y, m] = partesFecha(corte);
@@ -459,11 +462,18 @@ export function corteSiguiente(corte, diaCorte) {
   const [y, m] = partesFecha(corte);
   return fechaCon(y, m + 1, diaCorte);
 }
-// Fecha límite de pago: el primer día de pago después del corte.
-export function fechaPago(corte, diaPago) {
+// Primer y último día de compras incluidos en la factura de un corte.
+export function rangoCiclo(corte, diaCorte, incluyeDia = false) {
+  const previo = corteAnterior(corte, diaCorte);
+  return incluyeDia
+    ? { desde: sumarDias(previo, 1), hasta: corte }
+    : { desde: previo, hasta: sumarDias(corte, -1) };
+}
+// Fecha límite de pago: primer día de pago con al menos `margenMin` días después del corte.
+export function fechaPago(corte, diaPago, { margenMin = 7 } = {}) {
   const [y, m] = partesFecha(corte);
   const mismo = fechaCon(y, m, diaPago);
-  return mismo > corte ? mismo : fechaCon(y, m + 1, diaPago);
+  return diasEntre(corte, mismo) >= margenMin ? mismo : fechaCon(y, m + 1, diaPago);
 }
 export function mesesEntre(a, b) {
   const [ya, ma] = partesFecha(a);
@@ -474,6 +484,7 @@ export function mesesEntre(a, b) {
 export function estadoTarjeta(datos, cuenta, hoy) {
   const dc = cuenta.dia_corte || 25;
   const dp = cuenta.dia_pago || 14;
+  const incluyeDia = Boolean(cuenta.corte_incluye_dia);
   const movs = [];
   for (const m of datos.movimientos) {
     if (m.fecha < cuenta.inicio) continue;
@@ -490,12 +501,12 @@ export function estadoTarjeta(datos, cuenta, hoy) {
   const parteCuota = (m, total, C) => {
     const n = Math.max(1, m.cuotas || 1);
     if (n === 1) return total;
-    const k = Math.min(n, mesesEntre(cortePara(m.fecha, dc), C) + 1);
+    const k = Math.min(n, mesesEntre(cortePara(m.fecha, dc, incluyeDia), C) + 1);
     return Math.round((total * k) / n);
   };
-  const cargadoHasta = (C) => {
-    let t = cuenta.inicio <= C ? deudaInicial : 0;
-    for (const { m, d } of cargos) if (m.fecha <= C) t += parteCuota(m, -d, C);
+  const cargadoHasta = (C, hasta) => {
+    let t = cuenta.inicio <= hasta ? deudaInicial : 0;
+    for (const { m, d } of cargos) if (m.fecha <= hasta) t += parteCuota(m, -d, C);
     return t;
   };
   const pagadoEntre = (desde, hasta) => {
@@ -504,30 +515,45 @@ export function estadoTarjeta(datos, cuenta, hoy) {
     return t;
   };
   const pagadoTotal = favorInicial + pagadoEntre('0000-00-00', hoy);
-  const estimado = (C) => Math.max(0, cargadoHasta(C) - pagadoTotal);
-  const pendiente = (C) => {
-    const e = extractos.get(C);
-    return e ? Math.max(0, e.valor - pagadoEntre(C, hoy)) : estimado(C);
+  const factura = (C) => {
+    const { desde, hasta } = rangoCiclo(C, dc, incluyeDia);
+    const topeAntes = hasta <= hoy ? hasta : hoy;
+    const pagosAntes = favorInicial + pagadoEntre('0000-00-00', topeAntes);
+    const pagosDespues = hasta < hoy ? pagadoEntre(hasta, hoy) : 0;
+    const cargado = cargadoHasta(C, hasta);
+    const calculado = Math.max(0, cargado - pagosAntes);
+    const extracto = extractos.get(C) ?? null;
+    const base = extracto ? extracto.valor : calculado;
+    const pendiente = extracto
+      ? Math.max(0, extracto.valor - pagosDespues)
+      : Math.max(0, cargado - pagadoTotal);
+    const pago = fechaPago(C, dp);
+    return {
+      corte: C,
+      pago,
+      pagoMismoMes: mesDe(pago) === mesDe(C),
+      desde,
+      hasta,
+      calculado,
+      base,
+      pagosDespues,
+      pendiente,
+      extracto,
+      pagada: base > 0 && pendiente === 0,
+    };
   };
-  const factura = (C) => ({
-    corte: C,
-    pago: fechaPago(C, dp),
-    desde: sumarDias(corteAnterior(C, dc), 1),
-    pendiente: pendiente(C),
-    // Lo que el programa calcula que la tarjeta cobra en ese corte, antes de pagos hechos después del corte.
-    calculado: Math.max(0, cargadoHasta(C) - favorInicial - pagadoEntre('0000-00-00', C)),
-    extracto: extractos.get(C) ?? null,
-  });
 
-  const abierto = cortePara(hoy, dc);
+  const abierto = cortePara(hoy, dc, incluyeDia);
   const anterior = corteAnterior(abierto, dc);
   const fAnterior = factura(anterior);
-  const cuentaAntes = cuenta.inicio <= anterior || fAnterior.extracto;
+  const cuentaAntes = cuenta.inicio <= fAnterior.hasta || Boolean(fAnterior.extracto);
   const pendienteAnterior = cuentaAntes ? fAnterior.pendiente : 0;
+  const enVentanaPago = hoy <= fAnterior.pago;
+  const anteriorPagada = cuentaAntes && enVentanaPago && fAnterior.pagada;
   const fAbierta = factura(abierto);
   let proximo;
   let vencido = 0;
-  if (pendienteAnterior > 0 && hoy <= fAnterior.pago) {
+  if (pendienteAnterior > 0 && enVentanaPago) {
     proximo = { ...fAnterior, cerrada: true };
   } else {
     if (pendienteAnterior > 0) vencido = pendienteAnterior;
@@ -541,7 +567,7 @@ export function estadoTarjeta(datos, cuenta, hoy) {
     .map(({ m, d }) => {
       const total = -d;
       const n = m.cuotas;
-      const primera = cortePara(m.fecha, dc);
+      const primera = cortePara(m.fecha, dc, incluyeDia);
       const facturadas = Math.max(0, Math.min(n, mesesEntre(primera, abierto) + 1));
       const cargado = Math.round((total * facturadas) / n);
       const [py, pm] = partesFecha(primera);
@@ -551,7 +577,7 @@ export function estadoTarjeta(datos, cuenta, hoy) {
     .filter((x) => x.porFacturar > 0 || x.ultima >= anterior)
     .sort((a, b) => b.m.fecha.localeCompare(a.m.fecha));
   const periodo = movs
-    .filter(({ m }) => m.fecha >= fAbierta.desde && m.fecha <= abierto)
+    .filter(({ m }) => m.fecha >= fAbierta.desde && m.fecha <= fAbierta.hasta)
     .sort((a, b) => b.m.fecha.localeCompare(a.m.fecha) || b.m.id - a.m.id);
 
   return {
@@ -559,6 +585,7 @@ export function estadoTarjeta(datos, cuenta, hoy) {
     cupo: cuenta.cupo ?? null,
     disponible: cuenta.cupo != null ? cuenta.cupo - deuda : null,
     abierta: fAbierta, anterior: fAnterior, proximo, vencido, cuotas, periodo,
+    cuentaAntes, enVentanaPago, anteriorPagada, incluyeDia,
     sinInicial: cuenta.saldo_inicial == null,
   };
 }

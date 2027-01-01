@@ -1,5 +1,5 @@
 // Service Worker para funcionamiento 100 % sin conexión (PWA en GitHub Pages / navegador).
-const CACHE = 'registro-gastos-v4';
+const CACHE = 'registro-gastos-v5';
 const ARCHIVOS = [
   './',
   './index.html',

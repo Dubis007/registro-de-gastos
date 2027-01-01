@@ -718,9 +718,16 @@ export default {
       }
       if (vista.tarjetas.has('deuda_tarjetas')) {
         for (const t of tarjetas) {
-          tiles.push(kpi(`Deuda ${t.cuenta.nombre}`, L.pesos(t.deuda), t.sinInicial
+          const subTarjeta = t.sinInicial
             ? 'Falta la deuda de partida'
-            : t.proximo.pendiente > 0 ? `Próximo pago ${L.pesos(t.proximo.pendiente)} el ${L.fechaCorta(t.proximo.pago)}` : 'Nada pendiente por pagar'));
+            : t.anteriorPagada
+              ? (t.proximo.pendiente > 0
+                ? `Pago ${L.fechaCorta(t.anterior.pago)} al día · Siguiente ${L.pesos(t.proximo.pendiente)} el ${L.fechaCorta(t.proximo.pago)}`
+                : `Factura del ${L.fechaCorta(t.anterior.pago)} pagada`)
+              : t.proximo.pendiente > 0
+                ? `Próximo pago ${L.pesos(t.proximo.pendiente)} el ${L.fechaCorta(t.proximo.pago)}`
+                : 'Nada pendiente por pagar';
+          tiles.push(kpi(`Deuda ${t.cuenta.nombre}`, L.pesos(t.deuda), subTarjeta));
         }
       }
       if (vista.tarjetas.has('invertido') && (tot.invertido || hayInversion || pref.enfoque === 'inversiones')) {

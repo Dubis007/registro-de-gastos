@@ -121,10 +121,21 @@ function formularioPago(c, t) {
   return form;
 }
 
-function formularioExtracto(c, f) {
+const corteElegido = new Map();
+
+function reglaTarjeta(c, t) {
+  const mesPago = t.abierta.pagoMismoMes ? 'del mismo mes' : 'del mes siguiente';
+  const reglaCorte = t.incluyeDia
+    ? `compras del día ${c.dia_corte} cierran el ciclo`
+    : `compras del día ${c.dia_corte} abren el nuevo ciclo`;
+  return `Corte el día ${c.dia_corte} (${reglaCorte}); pago a más tardar el día ${c.dia_pago} ${mesPago}.`;
+}
+
+function formularioExtracto(c, f, { mostrarPagos }) {
   const id = uid('extracto');
   const caja = campoMonto({ id, valor: f.extracto?.valor ?? null, describedby: `${id}-ayuda` });
   const input = caja.querySelector('input');
+  input.name = 'valor';
   const guardar = h('button', { type: 'submit', class: 'boton' }, 'Usar este valor');
   const quitar = f.extracto ? h('button', {
     type: 'button', class: 'enlace-boton',
@@ -137,13 +148,34 @@ function formularioExtracto(c, f) {
       }
     },
   }, `Volver al valor calculado (${L.pesos(f.calculado)})`) : null;
+
+  const desdePagos = L.sumarDias(f.hasta, 1);
+  const filas = [
+    [h('dt', null, 'Ciclo'), h('dd', null, `${L.fechaCorta(f.desde)} – ${L.fechaCorta(f.hasta)} · vence ${L.fechaCorta(f.pago)}`)],
+    [h('dt', null, f.extracto ? 'Extracto ingresado' : 'Calculado al corte'),
+      h('dd', { class: 'monto' }, L.pesos(f.base), f.extracto ? h('span', { class: 'ayuda-inline' }, ` (calc. ${L.pesos(f.calculado)})`) : null)],
+  ];
+  if (mostrarPagos || f.pagosDespues > 0) {
+    filas.push([
+      h('dt', null, `Pagos desde el ${L.fechaCorta(desdePagos)}`),
+      h('dd', { class: 'monto' }, f.pagosDespues > 0 ? L.pesos(-f.pagosDespues) : '$0'),
+    ]);
+  }
+  filas.push([
+    h('dt', { class: 'total' }, 'Pendiente de este corte'),
+    h('dd', { class: `monto total${f.pagada ? ' pagada' : ''}` }, f.pagada ? '$0 · Pagada' : L.pesos(f.pendiente)),
+  ]);
+
   const form = h('form', { novalidate: true },
+    h('dl', { class: 'extracto-desglose' }, filas.flat()),
     h('div', { class: 'form-linea' },
-      h('div', { class: 'campo', dataset: { campo: 'valor' } }, h('label', { for: id }, `Valor del extracto en el corte del ${L.fechaCorta(f.corte)}`), caja),
+      h('div', { class: 'campo', dataset: { campo: 'valor' } },
+        h('label', { for: id }, `Valor total del extracto (corte ${L.fechaCorta(f.corte)})`), caja),
       guardar),
     h('p', { class: 'ayuda', id: `${id}-ayuda` }, f.extracto
-      ? 'Está usando el valor que usted escribió. '
-      : `El programa calcula ${L.pesos(f.calculado)}. Si su extracto muestra otro valor (intereses, cuota de manejo), escríbalo aquí.`, quitar));
+      ? `Está usando el valor del extracto al cierre. Los pagos hechos después del ${L.fechaCorta(f.hasta)} se descuentan solos. `
+      : `Escriba el total que mostró el extracto al cierre (antes de pagos posteriores; los pagos desde el ${L.fechaCorta(desdePagos)} se descuentan solos). El programa calcula ${L.pesos(f.calculado)}.`,
+      quitar));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     limpiarErrores(form);
@@ -166,6 +198,46 @@ function formularioExtracto(c, f) {
   return form;
 }
 
+function panelExtracto(c, t) {
+  const mostrarSelector = t.enVentanaPago || t.vencido > 0 || Boolean(t.anterior.extracto);
+  const defecto = (t.proximo.cerrada || t.anteriorPagada || t.vencido > 0 || Boolean(t.anterior.extracto)) ? 'anterior' : 'abierta';
+  const guardado = corteElegido.get(c.id);
+  let elegido = mostrarSelector && guardado && guardado.ref === `${t.anterior.corte}|${t.abierta.corte}` ? guardado.modo : defecto;
+  if (!mostrarSelector) elegido = 'abierta';
+
+  const cuerpo = h('div');
+  const pintar = () => {
+    const f = elegido === 'anterior' ? t.anterior : t.abierta;
+    vaciar(cuerpo, formularioExtracto(c, f, { mostrarPagos: elegido === 'anterior' }));
+  };
+  pintar();
+
+  if (!mostrarSelector) return cuerpo;
+
+  const notaAnterior = t.anterior.pagada
+    ? 'Pagada'
+    : t.vencido > 0
+      ? 'Vencida'
+      : `Vence ${L.fechaCorta(t.anterior.pago)}`;
+  const selector = grupoChips({
+    nombre: uid('corte-sel'),
+    leyenda: 'Corte a revisar o ajustar',
+    leyendaOculta: true,
+    clase: 'segmentos auto extracto-selector',
+    valor: elegido,
+    opciones: [
+      { valor: 'anterior', texto: `Corte ${L.fechaCorta(t.anterior.corte)}`, nota: notaAnterior },
+      { valor: 'abierta', texto: `Corte ${L.fechaCorta(t.abierta.corte)}`, nota: 'En curso' },
+    ],
+    alCambiar: (v) => {
+      elegido = v;
+      corteElegido.set(c.id, { ref: `${t.anterior.corte}|${t.abierta.corte}`, modo: v });
+      pintar();
+    },
+  });
+  return h('div', { class: 'extracto-panel' }, selector, cuerpo);
+}
+
 function seccionTarjeta(c, { unica }) {
   const d = estado.datos;
   const hoy = L.hoyISO();
@@ -184,12 +256,23 @@ function seccionTarjeta(c, { unica }) {
 
   if (t.sinInicial) {
     return [encabezado, formularioInicial(c, t),
-      h('p', { class: 'ayuda seccion' }, `Corte el día ${c.dia_corte} de cada mes; pago a más tardar el día ${c.dia_pago}.`)];
+      h('p', { class: 'ayuda seccion' }, reglaTarjeta(c, t))];
   }
 
-  const textoProximo = p.cerrada
-    ? `Factura del corte del ${L.fechaCorta(p.corte)}. Fecha límite: ${L.fechaLarga(p.pago)}.`
-    : `Lo que lleva este periodo (corte el ${L.fechaCorta(p.corte)}). Se paga a más tardar el ${L.fechaLarga(p.pago)}.`;
+  let textoProximo;
+  if (p.cerrada) {
+    textoProximo = `Factura del corte del ${L.fechaCorta(p.corte)} (${L.fechaCorta(p.desde)} – ${L.fechaCorta(p.hasta)}). Fecha límite: ${L.fechaLarga(p.pago)}.`;
+  } else if (t.anteriorPagada) {
+    textoProximo = `Factura del ${L.fechaCorta(t.anterior.corte)} (vence ${L.fechaCorta(t.anterior.pago)}) ya cubierta. Este periodo corta el ${L.fechaCorta(p.corte)} y se paga a más tardar el ${L.fechaLarga(p.pago)}.`;
+  } else {
+    textoProximo = `Lo que lleva este periodo (${L.fechaCorta(p.desde)} – ${L.fechaCorta(p.hasta)}, corte ${L.fechaCorta(p.corte)}). Se paga a más tardar el ${L.fechaLarga(p.pago)}.`;
+  }
+
+  const detalleProximo = p.cerrada && p.pagosDespues > 0
+    ? `${p.extracto ? 'Extracto' : 'Al corte'} ${L.pesos(p.base)} − pagos ${L.pesos(p.pagosDespues)}.`
+    : p.extracto
+      ? 'Usa el valor que usted escribió del extracto.'
+      : null;
 
   return [
     encabezado,
@@ -201,8 +284,8 @@ function seccionTarjeta(c, { unica }) {
           t.cupo ? h('p', { class: 'ayuda' }, `Cupo ${L.pesos(t.cupo)} · Disponible ${L.pesos(Math.max(0, t.disponible))}`) : null),
         h('div', { class: 'dato-grande' }, h('p', { class: 'kpi-titulo' }, p.pendiente > 0 ? 'Próximo pago' : 'Próximo pago: nada pendiente'),
           h('p', { class: 'valor' }, L.pesos(p.pendiente)), h('p', { class: 'ayuda' }, textoProximo),
-          p.extracto ? h('p', { class: 'ayuda' }, 'Usa el valor que usted escribió del extracto.') : null),
-        h('div', { class: 'dato-grande' }, h('p', { class: 'kpi-titulo' }, `Periodo ${L.fechaCorta(t.abierta.desde)} – ${L.fechaCorta(t.abierta.corte)}`),
+          detalleProximo ? h('p', { class: 'ayuda' }, detalleProximo) : null),
+        h('div', { class: 'dato-grande' }, h('p', { class: 'kpi-titulo' }, `Periodo ${L.fechaCorta(t.abierta.desde)} – ${L.fechaCorta(t.abierta.hasta)}`),
           h('p', { class: 'valor' }, L.pesos(compras)), h('p', { class: 'ayuda' }, `En compras${pagosPeriodo ? ` · Pagos ${L.pesos(pagosPeriodo)}` : ''}`))),
       t.cupo ? h('div', { class: `medidor seccion ${nivel}`.trim() },
         h('div', { class: 'medidor-cabeza' }, h('h3', { id: `cupo-${c.id}` }, 'Cupo usado'), h('span', { class: 'medidor-cifras' }, `${Math.round(fraccion * 100)} %`)),
@@ -216,8 +299,8 @@ function seccionTarjeta(c, { unica }) {
         formularioPago(c, t)),
       h('section', { class: 'tarjeta', 'aria-labelledby': `factura-${c.id}` },
         h('h2', { id: `factura-${c.id}` }, 'Factura o extracto'),
-        formularioExtracto(c, p.cerrada ? p : t.abierta),
-        h('p', { class: 'ayuda seccion' }, `Corte el día ${c.dia_corte} de cada mes; pago a más tardar el día ${c.dia_pago} del mes siguiente.`))),
+        panelExtracto(c, t),
+        h('p', { class: 'ayuda seccion' }, reglaTarjeta(c, t)))),
     h('section', { class: 'tarjeta seccion', 'aria-labelledby': `cuotas-${c.id}` },
       h('h2', { id: `cuotas-${c.id}` }, 'Compras a cuotas'),
       t.cuotas.length
@@ -231,7 +314,7 @@ function seccionTarjeta(c, { unica }) {
             h('td', null, h('button', { type: 'button', class: 'boton pequeno', dataset: { foco: `cuota-${x.m.id}` }, onclick: () => editarMovimiento(x.m.id) }, 'Ajustar')))))))
         : h('p', { class: 'vacio' }, 'No hay compras a cuotas. Al registrar un gasto con la tarjeta puede indicar el número de cuotas.')),
     h('section', { class: 'tarjeta seccion', 'aria-labelledby': `periodo-${c.id}` },
-      h('h2', { id: `periodo-${c.id}` }, `Movimientos del periodo (${L.fechaCorta(t.abierta.desde)} – ${L.fechaCorta(t.abierta.corte)})`),
+      h('h2', { id: `periodo-${c.id}` }, `Movimientos del periodo (${L.fechaCorta(t.abierta.desde)} – ${L.fechaCorta(t.abierta.hasta)})`),
       t.periodo.length
         ? h('ul', { class: 'movs' }, t.periodo.map(({ m }) => filaMovimiento(m, { mostrarFecha: true })))
         : h('p', { class: 'vacio' }, 'No hay movimientos en este periodo.')),

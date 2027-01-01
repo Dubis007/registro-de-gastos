@@ -518,8 +518,32 @@ class PruebasServidor(unittest.TestCase):
             d = base_v2.datos()
             self.assertEqual(len(d['tipos_cuenta']), 5)
             self.assertIsNotNone(d['cuentas'][0]['tipo_id'])
+            self.assertIs(d['cuentas'][0]['corte_incluye_dia'], False)
         finally:
             base_v2.cerrar()
+
+    def test_corte_incluye_dia_en_tarjeta_y_respaldo(self):
+        tarjeta_id = self.cuenta('Tarjeta de crédito')
+        d0 = self.pedir('GET', '/api/datos')[2]
+        t0 = next(c for c in d0['cuentas'] if c['id'] == tarjeta_id)
+        self.assertIs(t0['corte_incluye_dia'], False)
+
+        estado, _, r = self.pedir('PUT', f'/api/cuentas/{tarjeta_id}', {
+            'dia_corte': 25, 'dia_pago': 14, 'corte_incluye_dia': True,
+        })
+        self.assertEqual(estado, 200, r)
+        t1 = next(c for c in r['datos']['cuentas'] if c['id'] == tarjeta_id)
+        self.assertTrue(t1['corte_incluye_dia'])
+
+        copia = {'formato': 'registroDEgastos', 'version': 1, 'exportado': '2027-01-01T12:00:00Z', 'datos': r['datos']}
+        self.pedir('PUT', f'/api/cuentas/{tarjeta_id}', {'corte_incluye_dia': False})
+        estado, _, rest = self.pedir('POST', '/api/importar', copia)
+        self.assertEqual(estado, 200, rest)
+        t2 = next(c for c in rest['datos']['cuentas'] if c['id'] == tarjeta_id)
+        self.assertTrue(t2['corte_incluye_dia'])
+
+        # Restaura la tarjeta inicial del servidor compartido de pruebas.
+        self.pedir('PUT', f'/api/cuentas/{tarjeta_id}', {'dia_corte': 15, 'dia_pago': 5, 'corte_incluye_dia': False})
 
 
 if __name__ == '__main__':
